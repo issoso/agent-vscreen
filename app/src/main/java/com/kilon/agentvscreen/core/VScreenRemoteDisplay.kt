@@ -134,9 +134,10 @@ internal object VScreenRemoteDisplay {
     /**
      * 2.0.0-beta12 (service off = nothing left): end the privileged screen service process. It gives back any muted
      * app and releases its screens on the way out (DESTROY); Shizuku's copy is also unbound and removed.
+     * [forSleep]: true on on-demand sleep / service off so Root rests in [RootBackend.Phase.SLEEPING] instead of IDLE.
      */
-    fun shutdown() {
-        if (Privileged.via == Privileged.Via.ROOT) { RootBackend.stop(); return }
+    fun shutdown(forSleep: Boolean = false) {
+        if (Privileged.via == Privileged.Via.ROOT) { RootBackend.stop(sleeping = forSleep); return }
         val b = shizukuBinder
         if (b != null && b.isBinderAlive) runCatching {
             val d = Parcel.obtain(); val r = Parcel.obtain()

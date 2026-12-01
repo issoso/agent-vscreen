@@ -81,6 +81,7 @@ class HostService : Service() {
          * starts this app's own service.
          */
         private fun startFromShell(app: Context) {
+            Privileged.wakeRootIfNeeded(app, "shell start")
             Thread({
                 val until = android.os.SystemClock.elapsedRealtime() + 60_000L
                 while (!Privileged.isReady() && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(1_000)
@@ -150,6 +151,7 @@ class HostService : Service() {
             return
         }
         isAlive = true
+        Privileged.wakeRootIfNeeded(applicationContext, "service start")
         Liveness.init(applicationContext)
         Liveness.start()
         goForeground()
@@ -196,6 +198,15 @@ class HostService : Service() {
                             AppLogger.info("HostService", "nothing needs the service: hidden again")
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                 BackgroundOperation.stopAndRelease(tr(S.host_service_done_hidden_automatically))
+                            }
+                            // Re-check after suspending: user may have switched to Always running or an agent woke it.
+                            val stillSleep = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                ServiceControl.shouldSleep(applicationContext)
+                            }
+                            if (!stillSleep) {
+                                lastKeep = null
+                                renotify()
+                                continue
                             }
                             stopSelf()
                             ServiceControl.sleptOnDemand(applicationContext)
@@ -325,6 +336,7 @@ class HostService : Service() {
         // through the non-exported NoteActions BroadcastReceiver so uid 2000 callers cannot spoof user actions.
         // Started again (the user opened the app, boot, update): whatever failed before gets another go now.
         if (!Liveness.foreground) goForeground()
+        Privileged.wakeRootIfNeeded(applicationContext, "service restart")
         if (server?.running != true && server?.starting != true) server?.start(ApiConfig.port)
         startGateBeat()
         Presence.start(applicationContext) // the overlay permission may have arrived since
