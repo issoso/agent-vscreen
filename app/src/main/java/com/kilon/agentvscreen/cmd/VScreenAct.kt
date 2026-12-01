@@ -132,6 +132,8 @@ internal class Probe(
     }
 
     private val waitingForChange: Boolean get() = afterAction && actionAt > 0 && changedAt == 0L
+    /** True when the action finished, a pre-action frame existed, and neither pixels nor accessibility reacted. */
+    val noReaction: Boolean get() = waitingForChange && base != null
     /** Words may be judged: the app reacted and the change calmed down (or has gone on long enough). */
     private fun wordsReady(now: Long) = !afterAction || actionAt == 0L || (changedAt > 0 && (calmAt > 0 || now - changedAt >= CALM_MS))
 
@@ -1362,8 +1364,10 @@ internal fun VScreenOffloadHandler.runSegment(
         val editKey = step.kind == StepKind.KEY && step.text.orEmpty().let { k -> '+' in k || k.length == 1 || k == "del" || k == "forward_del" || k == "space" }
         val before = if (step.until == null && !quick && step.kind != StepKind.TYPE && !editKey) d.latestFrame()?.let { VScreenPerception.small(it) } else null
         try {
-            val reachBefore = InputReach.probe(d.displayId)
+            val reachResultBefore = InputReach.probeResult(d.displayId)
+            val reachBefore = reachResultBefore.reach
             val tAct = SystemClock.elapsedRealtime()
+            val touchClockBefore = InputReach.clock()
             // 2.0.2-beta3 (#48): screen off and nothing says beforehand whether touches get through: this touch is the test.
             val touchTest = VScreenAwake.screenOff && reachBefore == InputReach.Reach.UNKNOWN && step.kind in TOUCH_TEST_KINDS
             val touchBefore = if (touchTest) d.latestFrame()?.let { VScreenPerception.small(it) } else null
@@ -1373,10 +1377,17 @@ internal fun VScreenOffloadHandler.runSegment(
                 // Dropped: nothing happened in the app, so doing it again cannot double it. The display now probes blocked,
                 // and the second try takes the blocked route (accessibility, waking the screen, or INPUT_BLOCKED_SCREEN_OFF).
                 if (!reached) done1 = doAction(sid, d, step, ctxAct, lastTap)
+            } else if (done1.miss == null && done1.via == null && step.kind in TOUCH_TEST_KINDS && InputReach.wasDroppedSince(d.displayId, touchClockBefore)) {
+                // InputDispatcher explicitly reported the final touch event dropped even when reachBefore was OK or screenOff was false.
+                if (VScreenAwake.screenOff && InputReach.probe(d.displayId, force = true) == InputReach.Reach.BLOCKED) {
+                    done1 = doAction(sid, d, step, ctxAct, lastTap)
+                } else if (step.kind in A11Y_FALLBACK_KINDS) {
+                    tryA11yFallback(sid, d, step, ctxAct)?.let { done1 = it }
+                }
             }
             probe?.acted(step.kind, done1.typedField, done1.typedBounds, done1.typeVerified)
             val actMs = SystemClock.elapsedRealtime() - tAct
-            val fact = done1.text + if (actMs >= 1_500L) tr(S.vscreen_act_the_step_itself_took, s1(actMs)) else ""
+            var fact = done1.text + if (actMs >= 1_500L) tr(S.vscreen_act_the_step_itself_took, s1(actMs)) else ""
             // 1.4.0-beta14 (test K6: tap a web box; key ctrl+a; type → the box was not found and the words were lost):
             // an editing key keeps focus where the tap put it, so the tapped point still names the box typed into.
             lastTap = if (step.kind == StepKind.TAP || step.kind == StepKind.PRESS) ctxAct.point else if (step.kind == StepKind.TYPE || editKey) lastTap else null
@@ -1403,15 +1414,61 @@ internal fun VScreenOffloadHandler.runSegment(
             }
             if (probe == null) { so.text = "$label ${step.raw} → $fact"; put(so); Thread.sleep(80); return }
             val tWait = SystemClock.elapsedRealtime()
-            val w = waitOn(d, probe, maxMs, stop, ruleLives) { checkRules(stepNumOf(label), RuleFired.ContextKind.DURING_WAIT) }
+            var w = waitOn(d, probe, maxMs, stop, ruleLives) { checkRules(stepNumOf(label), RuleFired.ContextKind.DURING_WAIT) }
+            var retrySeenNow: String? = null
+            var retryTimeoutCode: String? = null
+            if (w.met == null && w.stopped == null && step.until != null) {
+                val recovery = chooseNoReactionRecovery(
+                    screenOff = VScreenAwake.screenOff,
+                    reachBefore = reachResultBefore,
+                    stepKind = step.kind,
+                    usedVia = done1.via,
+                    timeoutCode = probe.timeoutCode(),
+                    noReaction = probe.noReaction,
+                    alreadyTestedTouch = touchTest,
+                )
+                if (recovery != NoReactionRecovery.NONE) {
+                    val retryProbe = Probe(this, d, conds, afterAction = true)
+                    try {
+                        val retryDone: Done? = when (recovery) {
+                            NoReactionRecovery.SCREEN_OFF_RETRY -> {
+                                InputReach.noteObserved(d.displayId, false, "screen")
+                                doAction(sid, d, step, ctxAct, lastTap)
+                            }
+                            NoReactionRecovery.A11Y_FALLBACK -> tryA11yFallback(sid, d, step, ctxAct)
+                            NoReactionRecovery.NONE -> null
+                        }
+                        if (retryDone != null && retryDone.miss == null) {
+                            done1 = retryDone
+                            fact = retryDone.text
+                            so.fact = fact
+                            so.via = retryDone.via
+                            if (step.kind == StepKind.TAP || step.kind == StepKind.PRESS) {
+                                lastTap = ctxAct.point
+                                so.point = ctxAct.point
+                            }
+                            noteViaChannel(notes, retryDone.via)
+                            retryProbe.acted(step.kind, retryDone.typedField, retryDone.typedBounds, retryDone.typeVerified)
+                            val retryMs = minOf(maxMs, 3_000L)
+                            w = waitOn(d, retryProbe, retryMs, stop, ruleLives) { checkRules(stepNumOf(label), RuleFired.ContextKind.DURING_WAIT) }
+                            if (w.met == null && w.stopped == null) {
+                                retrySeenNow = retryProbe.now()
+                                retryTimeoutCode = retryProbe.timeoutCode()
+                            }
+                        }
+                    } finally {
+                        retryProbe.close()
+                    }
+                }
+            }
             so.waitedFor = conds.joinToString(" or ") { it.raw }; so.waitMs = w.ms; so.waitMet = w.met != null; so.metCondKind = w.metKind
             var waitTxt = when {
                 w.stopped != null -> { stoppedBy = w.stopped; stoppedAt = label; so.status = "stopped"; tr(S.vscreen_act_stop_condition_at, s1(w.ms), w.stopped) }
                 w.met != null -> tr(S.vscreen_act_got_3, w.met, s1(w.ms))
                 step.until == null -> tr(S.vscreen_act_waiting_for_the_screen_to, s1(w.ms))
                 else -> {
-                    val seenNow = probe.now()
-                    so.status = "missed"; so.code = probe.timeoutCode()
+                    val seenNow = retrySeenNow ?: probe.now()
+                    so.status = "missed"; so.code = retryTimeoutCode ?: probe.timeoutCode()
                     if (so.code == "STEP_MISSED" && VScreenAwake.screenOff) {
                         InputReach.invalidate(d.displayId)
                         val reprobed = InputReach.probe(d.displayId, force = true)
@@ -2118,6 +2175,96 @@ internal fun connectionLost(d: VScreenDisplay): String? {
 
 /** Steps whose input is a touch the screen can show the effect of (keys and typing are judged by their own read-back). */
 internal val TOUCH_TEST_KINDS = setOf(StepKind.TAP, StepKind.PRESS, StepKind.SWIPE, StepKind.DRAG, StepKind.SCROLL)
+
+/** Steps that have a verified accessibility node action fallback (`ACTION_CLICK`, `ACTION_LONG_CLICK`, `ACTION_SCROLL_*`). */
+internal val A11Y_FALLBACK_KINDS = setOf(StepKind.TAP, StepKind.PRESS, StepKind.SCROLL)
+
+internal enum class NoReactionRecovery { NONE, SCREEN_OFF_RETRY, A11Y_FALLBACK }
+
+/**
+ * Pure policy for recovering when a direct touch timed out with zero visual or accessibility reaction.
+ * - Screen off + screen-observed OK (never overriding dumpsys InputDispatcher OK): downgrade InputReach to BLOCKED and
+ *   retry once on the blocked route (accessibility, waking the screen, or INPUT_BLOCKED_SCREEN_OFF).
+ * - Screen on (e.g. lock screen / secondary-display touch filtering): try a verified accessibility node action once for
+ *   element tap/press or scroll without waking the phone or injecting another raw touch.
+ */
+internal fun chooseNoReactionRecovery(
+    screenOff: Boolean,
+    reachBefore: InputReach.ProbeResult,
+    stepKind: StepKind,
+    usedVia: String?,
+    timeoutCode: String,
+    noReaction: Boolean,
+    alreadyTestedTouch: Boolean,
+): NoReactionRecovery {
+    if (timeoutCode != "STEP_MISSED" || !noReaction || usedVia != null) return NoReactionRecovery.NONE
+    if (screenOff) {
+        if (stepKind !in TOUCH_TEST_KINDS || alreadyTestedTouch) return NoReactionRecovery.NONE
+        if (reachBefore.reach == InputReach.Reach.OK && reachBefore.via == "screen") {
+            return NoReactionRecovery.SCREEN_OFF_RETRY
+        }
+        return NoReactionRecovery.NONE
+    }
+    return if (stepKind in A11Y_FALLBACK_KINDS) NoReactionRecovery.A11Y_FALLBACK else NoReactionRecovery.NONE
+}
+
+/**
+ * Attempt a verified accessibility node action after a direct touch was dropped or produced zero reaction.
+ * Returns null immediately when no matching clickable/scrollable node exists or when the action returns false.
+ */
+private fun VScreenOffloadHandler.tryA11yFallback(
+    sid: String,
+    d: VScreenDisplay,
+    step: Step,
+    ctx: ActCtx,
+): Done? {
+    if (step.kind !in A11Y_FALLBACK_KINDS) return null
+    fun there(t: Target) = (t.label?.let { tr(S.gesture_which_is, it.take(30)) } ?: "") + (t.moved?.let { tr(S.public_guide_text, it) } ?: "")
+    fun viaTag(v: String) = tr(S.gesture_via, v)
+    return when (step.kind) {
+        StepKind.TAP, StepKind.PRESS -> {
+            val stepTarget = step.target ?: return null
+            val t = try { target(sid, d, stepTarget, ctx) } catch (_: StepRefused) { return null }
+            val box = t.box ?: return null
+            if (!t.isElement) return null
+            val snap = com.kilon.agentvscreen.core.A11yTree.snapshot(d.displayId)
+            val a11yNode = snap.findNodeFor(box, t.label, d::toFrame) ?: return null
+            val hasAction = if (step.kind == StepKind.TAP) a11yNode.clickableAncestor() != null else a11yNode.longClickableAncestor() != null
+            if (!hasAction) return null
+            val pts = ArrayList<IntArray>()
+            val fact = BackgroundOperation.agentAction(sid, null, isRead = false, describe = com.kilon.agentvscreen.host.Audit.redact(listOf(step.raw)).take(40)) { dd ->
+                payGuard(sid, dd, t.atPoint, t.x, t.y, fromRule = false, contextEls = t.contextEls, acted = ctx.acted)
+                if (step.kind == StepKind.TAP) ctx.focusBefore = com.kilon.agentvscreen.core.VScreenTyping.focusedFieldKey(dd.displayId)
+                val ok = if (step.kind == StepKind.TAP) snap.performClick(a11yNode) else snap.performLongClick(a11yNode)
+                if (!ok) return@agentAction ""
+                pts += intArrayOf(t.x, t.y)
+                ctx.point = t.x to t.y
+                (if (step.kind == StepKind.TAP) tr(S.vscreen_act_tapped, t.x, t.y) else tr(S.vscreen_act_long_pressed, t.x, t.y)) + there(t) + viaTag("a11y")
+            }
+            if (fact.isEmpty()) return null
+            ctx.acted = true
+            if (pts.isNotEmpty()) BackgroundOperation.actionLog(sid, 1).lastOrNull()?.trackN?.let { VScreenRecorder.setPoints(d.displayId, it, pts) }
+            Done(fact, via = "a11y")
+        }
+        StepKind.SCROLL -> {
+            val dir = step.text ?: return null
+            val atPt = step.target?.let { st ->
+                val t = try { target(sid, d, st, ctx) } catch (_: StepRefused) { return null }
+                t.x to t.y
+            }
+            val snap = com.kilon.agentvscreen.core.A11yTree.snapshot(d.displayId)
+            if (snap.findScrollable(dir, atPt, d::toFrame) == null) return null
+            val fact = BackgroundOperation.agentAction(sid, null, isRead = false, describe = com.kilon.agentvscreen.host.Audit.redact(listOf(step.raw)).take(40)) { dd ->
+                if (!snap.scroll(dir, atPt, dd::toFrame)) return@agentAction ""
+                tr(S.vscreen_act_scrolled, dir) + viaTag("a11y")
+            }
+            if (fact.isEmpty()) return null
+            ctx.acted = true
+            Done(fact, via = "a11y")
+        }
+        else -> null
+    }
+}
 
 /** How long a touch on an unproven display may take to show any change before it counts as dropped. */
 internal const val TOUCH_REACT_MS = 1_500L
