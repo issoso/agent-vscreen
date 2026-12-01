@@ -27,8 +27,16 @@ object Setup {
         val pw = VScreenPower.heal(ctx, "setup check")
         return listOf(
             // 1.4.2-beta3: one item for the way in, Shizuku or root, whichever the user chose.
-            if (pv.via == Privileged.Via.ROOT) Item("privilege", tr(S.setup_root_permission), Privileged.isReady(),
-                if (Privileged.isReady()) pv.label else Privileged.notReadyHint())
+            if (pv.via == Privileged.Via.ROOT) Item(
+                "privilege",
+                tr(S.setup_root_permission),
+                Privileged.isReady() || Privileged.isRootSleeping(),
+                when {
+                    Privileged.isReady() -> pv.label
+                    Privileged.isRootSleeping() -> tr(S.tailnet_on_demand_standby)
+                    else -> Privileged.notReadyHint()
+                },
+            )
             else Item("privilege", tr(S.setup_shizuku_permission), sh.state == ShizukuManager.State.READY, when (sh.state) {
                 ShizukuManager.State.NOT_INSTALLED -> tr(S.setup_shizuku_or_sui_is_not)
                 ShizukuManager.State.NOT_RUNNING -> ShizukuManager.missingBinderHint()
