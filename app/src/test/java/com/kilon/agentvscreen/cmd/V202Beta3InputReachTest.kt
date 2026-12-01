@@ -8,6 +8,7 @@ import com.kilon.agentvscreen.core.VScreenAwake
 import com.kilon.agentvscreen.core.VScreenStore
 import com.kilon.agentvscreen.host.ShizukuManager
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -171,5 +172,150 @@ class V202Beta3InputReachTest {
         assertEquals("12:35:10 已唤醒（原状态 OFF，主屏熄屏中）", I18n.with("zh") { w.describe() })
         val f = VScreenAwake.LastWake("08:00:00", woken = false, was = "DOZE", phoneOff = false)
         assertEquals("08:00:00 wake failed (was DOZE)", I18n.with("en") { f.describe() })
+    }
+
+    @Test
+    fun cachedScreenObservationExpiresWithoutForce() {
+        try {
+            screenOffNoDumpLine()
+            var now = 2_000_000L
+            InputReach.clock = { now }
+            InputReach.noteObserved(40, reached = true, via = "screen")
+            // Populate cache using default force=false (the production path in VScreenAct).
+            assertEquals(InputReach.Reach.OK, InputReach.probe(40))
+            assertEquals(InputReach.Reach.OK, InputReach.probe(40))
+            // Past OBSERVED_OK_MS, cached screen observation must expire even without force=true.
+            now += InputReach.OBSERVED_OK_MS + 1
+            assertEquals(InputReach.Reach.UNKNOWN, InputReach.probe(40))
+
+            // System-reported injection drop still does not expire on cached probe().
+            InputReach.noteInjection(40, dropped = true)
+            assertEquals(InputReach.Reach.BLOCKED, InputReach.probe(40))
+            now += 10 * InputReach.OBSERVED_OK_MS
+            assertEquals(InputReach.Reach.BLOCKED, InputReach.probe(40))
+        } finally {
+            VScreenAwake.setScreenOffForTest(false)
+            InputReach.resetForTest()
+        }
+    }
+
+    @Test
+    fun forgetScreenObservedClearsAppScreenEvidenceButKeepsInjectionDrop() {
+        try {
+            screenOffNoDumpLine()
+            // App 1 (e.g. Settings) visibly reacted to direct touch.
+            InputReach.noteObserved(40, reached = true, via = "screen")
+            assertEquals(InputReach.Reach.OK, InputReach.probe(40))
+
+            // Launching App 2 (e.g. Chrome/LINE) on the same display clears screen-observed OK so it re-tests touch.
+            InputReach.forgetScreenObserved(40)
+            assertEquals(InputReach.Reach.UNKNOWN, InputReach.probe(40))
+
+            // Hard system-reported injection drop survives app launches until the phone screen turns on.
+            InputReach.noteInjection(40, dropped = true)
+            assertEquals(InputReach.Reach.BLOCKED, InputReach.probe(40))
+            InputReach.forgetScreenObserved(40)
+            assertEquals(InputReach.Reach.BLOCKED, InputReach.probe(40))
+        } finally {
+            VScreenAwake.setScreenOffForTest(false)
+            InputReach.resetForTest()
+        }
+    }
+
+    @Test
+    fun wasDroppedSinceTracksExplicitInjectionDropEvenWhenScreenIsOn() {
+        try {
+            InputReach.resetForTest()
+            VScreenAwake.setScreenOffForTest(false)
+            InputReach.dumpsysRunner = noLine
+            InputReach.interactiveProbe = { true }
+            var now = 3_000_000L
+            InputReach.clock = { now }
+
+            assertFalse(InputReach.wasDroppedSince(40, now))
+            InputReach.noteInjection(40, dropped = false)
+            assertFalse(InputReach.wasDroppedSince(40, now))
+
+            InputReach.noteInjection(40, dropped = true)
+            assertTrue(InputReach.wasDroppedSince(40, now))
+            assertFalse(InputReach.wasDroppedSince(41, now))
+            assertFalse(InputReach.wasDroppedSince(40, now + 1))
+
+            // Screen-on probe contract stays unchanged; screen-off still starts clean when no screen-off drop occurred.
+            assertEquals(InputReach.Reach.OK, InputReach.probe(40))
+            VScreenAwake.setScreenOffForTest(true)
+            assertEquals(InputReach.Reach.UNKNOWN, InputReach.probe(40, force = true))
+        } finally {
+            VScreenAwake.setScreenOffForTest(false)
+            InputReach.resetForTest()
+        }
+    }
+
+    @Test
+    fun noReactionRecoveryCoversScreenOffOverrideAndScreenOnA11yFallback() {
+        val screenOk = InputReach.ProbeResult(InputReach.Reach.OK, "screen")
+        val dumpsysOk = InputReach.ProbeResult(InputReach.Reach.OK, "dumpsys")
+        val naOk = InputReach.ProbeResult(InputReach.Reach.OK, "n/a")
+
+        // Screen off + screen-observed OK from an earlier app + zero reaction -> downgrade and retry on blocked route.
+        for (k in TOUCH_TEST_KINDS) {
+            assertEquals(
+                NoReactionRecovery.SCREEN_OFF_RETRY,
+                chooseNoReactionRecovery(
+                    screenOff = true,
+                    reachBefore = screenOk,
+                    stepKind = k,
+                    usedVia = null,
+                    timeoutCode = "STEP_MISSED",
+                    noReaction = true,
+                    alreadyTestedTouch = false,
+                ),
+            )
+        }
+        assertEquals(
+            NoReactionRecovery.NONE,
+            chooseNoReactionRecovery(true, screenOk, StepKind.KEY, null, "STEP_MISSED", noReaction = true, alreadyTestedTouch = false),
+        )
+        // Never override InputDispatcher dumpsys OK or loop after touchTest already ran.
+        assertEquals(
+            NoReactionRecovery.NONE,
+            chooseNoReactionRecovery(true, dumpsysOk, StepKind.TAP, null, "STEP_MISSED", noReaction = true, alreadyTestedTouch = false),
+        )
+        assertEquals(
+            NoReactionRecovery.NONE,
+            chooseNoReactionRecovery(true, screenOk, StepKind.TAP, null, "STEP_MISSED", noReaction = true, alreadyTestedTouch = true),
+        )
+
+        // Screen on + zero reaction (e.g. lock screen / HyperOS virtual display touch ignored) -> a11y fallback for element actions.
+        for (k in A11Y_FALLBACK_KINDS) {
+            assertEquals(
+                NoReactionRecovery.A11Y_FALLBACK,
+                chooseNoReactionRecovery(false, naOk, k, null, "STEP_MISSED", noReaction = true, alreadyTestedTouch = false),
+            )
+        }
+        for (k in listOf(StepKind.SWIPE, StepKind.DRAG, StepKind.TYPE, StepKind.KEY)) {
+            assertEquals(
+                NoReactionRecovery.NONE,
+                chooseNoReactionRecovery(false, naOk, k, null, "STEP_MISSED", noReaction = true, alreadyTestedTouch = false),
+            )
+        }
+
+        // Safety guards: never retry when app actually reacted, when a11y/wake was already used, or on NOT_READ.
+        assertEquals(
+            NoReactionRecovery.NONE,
+            chooseNoReactionRecovery(false, naOk, StepKind.TAP, null, "STEP_MISSED", noReaction = false, alreadyTestedTouch = false),
+        )
+        assertEquals(
+            NoReactionRecovery.NONE,
+            chooseNoReactionRecovery(false, naOk, StepKind.TAP, "a11y", "STEP_MISSED", noReaction = true, alreadyTestedTouch = false),
+        )
+        assertEquals(
+            NoReactionRecovery.NONE,
+            chooseNoReactionRecovery(true, screenOk, StepKind.TAP, "wake", "STEP_MISSED", noReaction = true, alreadyTestedTouch = false),
+        )
+        assertEquals(
+            NoReactionRecovery.NONE,
+            chooseNoReactionRecovery(false, naOk, StepKind.TAP, null, "NOT_READ", noReaction = true, alreadyTestedTouch = false),
+        )
     }
 }
