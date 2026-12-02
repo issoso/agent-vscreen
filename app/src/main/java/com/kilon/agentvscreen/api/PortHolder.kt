@@ -28,6 +28,8 @@ object PortHolder {
     }.getOrDefault(0)
 
     private fun readSocketTables(): String {
+        // Never spawn/wake the root daemon just to inspect socket tables (e.g. during on-demand sleep fallback).
+        if (!com.kilon.agentvscreen.host.Privileged.isReady()) return ""
         val tcp = runCatching { VScreenShell.run(arrayOf("cat", "/proc/net/tcp"), 3_000L).stdout }.getOrDefault("")
         val tcp6 = runCatching { VScreenShell.run(arrayOf("cat", "/proc/net/tcp6"), 3_000L).stdout }.getOrDefault("")
         return if (tcp.isEmpty()) tcp6 else if (tcp6.isEmpty()) tcp else "$tcp\n$tcp6"

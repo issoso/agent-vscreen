@@ -66,17 +66,21 @@ object Readiness {
         val ocrCrashedEngines: Set<String> = emptySet(),
         /** Critical background loops (app or privileged service) that tripped or exited unexpectedly. */
         val unhealthyWatchdogs: List<String> = emptyList(),
+        /** Root was authorized and intentionally stopped for on-demand sleep (restarts on wake/command). */
+        val rootSleeping: Boolean = false,
     )
 
     fun evaluate(i: Inputs): List<Item> = buildList {
         if (!i.serviceOn) add(Item("service_off", true, tr(S.readiness_the_user_turned_agent_vscreen)))
-        when (i.privilege) {
+        when {
             // 1.3: with Shizuku there, the next command reconnects by itself: a warning, not a block.
             // 1.4.0-beta4: only a channel that failed is reported. A connection that is merely not open (the service
             // was hidden or stopped, nothing has run yet) is the normal resting state: the next command opens it. It
             // was reported as "down … fix not_connected", and agents asked users to repair a service that was only off.
-            "READY" -> if (i.connection == "ERROR")
+            i.privilege == "READY" -> if (i.connection == "ERROR")
                 add(Item("not_connected", false, tr(S.readiness_the_screen_service_did_not)))
+            // On-demand sleep in Root mode: the root daemon exited intentionally and restarts automatically on wake/command.
+            i.rootSleeping -> Unit
             // 1.4.2-beta3: Shizuku or root, whichever the user chose, says why in its own words.
             else -> add(Item("no_privilege", true, Privileged.notReadyHint()))
         }
@@ -147,6 +151,7 @@ object Readiness {
             liveWhy = Liveness.problem(),
             ocrCrashedEngines = com.kilon.agentvscreen.core.VScreenOcr.crashedEngines(ctx),
             unhealthyWatchdogs = unhealthy,
+            rootSleeping = Privileged.isRootSleeping(),
         )
     }
 

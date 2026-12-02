@@ -57,6 +57,23 @@ object Privileged {
 
     fun isReady(): Boolean = _snapshot.value.state == ShizukuManager.State.READY
 
+    /** True when Root was authorized and intentionally stopped for on-demand sleep (or waking back up from it). */
+    fun isRootSleeping(): Boolean = via == Via.ROOT && RootBackend.isSleepingOrWaking()
+
+    /** Restart Root when it is sleeping on demand (or also from IDLE when coming back from Off). */
+    fun wakeRootIfNeeded(ctx: Context, reason: String, includeIdle: Boolean = false) {
+        if (via != Via.ROOT || RootBackend.binder?.isBinderAlive == true) return
+        val p = RootBackend.phase
+        if (p == RootBackend.Phase.SLEEPING || (includeIdle && p == RootBackend.Phase.IDLE)) {
+            RootBackend.start(ctx, reason)
+        }
+    }
+
+    internal fun setViaForTest(next: Via) {
+        via = next
+        recompute()
+    }
+
     fun refresh() {
         ShizukuManager.refresh()
         recompute()
@@ -93,6 +110,7 @@ object Privileged {
     fun notReadyHint(): String = when (via) {
         Via.ROOT -> when (RootBackend.phase) {
             RootBackend.Phase.STARTING -> tr(S.privileged_starting_the_screen_service_with)
+            RootBackend.Phase.SLEEPING -> tr(S.service_control_starts_when_an_agent_uses)
             else -> RootBackend.lastError ?: tr(S.privileged_not_started_with_root_yet)
         }
         Via.SHIZUKU -> when (ShizukuManager.snapshot.value.state) {
@@ -137,7 +155,7 @@ object Privileged {
     internal fun rootState(phase: RootBackend.Phase, alive: Boolean): ShizukuManager.State = when {
         alive -> ShizukuManager.State.READY
         phase == RootBackend.Phase.NO_SU -> ShizukuManager.State.NOT_INSTALLED
-        phase == RootBackend.Phase.STARTING || phase == RootBackend.Phase.FAILED -> ShizukuManager.State.NOT_RUNNING
+        phase == RootBackend.Phase.STARTING || phase == RootBackend.Phase.FAILED || phase == RootBackend.Phase.SLEEPING -> ShizukuManager.State.NOT_RUNNING
         else -> ShizukuManager.State.NEED_PERMISSION
     }
 }
