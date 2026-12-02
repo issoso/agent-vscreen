@@ -1,7 +1,12 @@
 package com.kilon.agentvscreen.cmd
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import com.kilon.agentvscreen.I18n
+import com.kilon.agentvscreen.core.Change
 import com.kilon.agentvscreen.core.InputReach
 import com.kilon.agentvscreen.core.InputRoute
 import com.kilon.agentvscreen.core.VScreenAwake
@@ -200,21 +205,27 @@ class V202Beta3InputReachTest {
     }
 
     @Test
-    fun forgetScreenObservedClearsAppScreenEvidenceButKeepsInjectionDrop() {
+    fun forgetScreenOkClearsPositiveEvidenceButPreservesProvenBlockedAcrossLaunches() {
         try {
             screenOffNoDumpLine()
             // App 1 (e.g. Settings) visibly reacted to direct touch.
             InputReach.noteObserved(40, reached = true, via = "screen")
             assertEquals(InputReach.Reach.OK, InputReach.probe(40))
 
-            // Launching App 2 (e.g. Chrome/LINE) on the same display clears screen-observed OK so it re-tests touch.
-            InputReach.forgetScreenObserved(40)
+            // Launching App 2 (e.g. Chrome/momo) on the same display clears positive OK so it re-tests touch.
+            InputReach.forgetScreenOk(40)
             assertEquals(InputReach.Reach.UNKNOWN, InputReach.probe(40))
 
-            // Hard system-reported injection drop survives app launches until the phone screen turns on.
+            // Once an app proves screen-off touch is BLOCKED via screen observation, launching another app MUST keep BLOCKED.
+            InputReach.noteObserved(40, reached = false, via = "screen")
+            assertEquals(InputReach.Reach.BLOCKED, InputReach.probe(40))
+            InputReach.forgetScreenOk(40)
+            assertEquals(InputReach.Reach.BLOCKED, InputReach.probe(40))
+
+            // Hard system-reported injection drop also survives app launches until the phone screen turns on.
             InputReach.noteInjection(40, dropped = true)
             assertEquals(InputReach.Reach.BLOCKED, InputReach.probe(40))
-            InputReach.forgetScreenObserved(40)
+            InputReach.forgetScreenOk(40)
             assertEquals(InputReach.Reach.BLOCKED, InputReach.probe(40))
         } finally {
             VScreenAwake.setScreenOffForTest(false)
@@ -316,6 +327,122 @@ class V202Beta3InputReachTest {
         assertEquals(
             NoReactionRecovery.NONE,
             chooseNoReactionRecovery(false, naOk, StepKind.TAP, null, "NOT_READ", noReaction = true, alreadyTestedTouch = false),
+        )
+    }
+
+    @Test
+    fun animatedCarouselOrCountdownFarFromTapDoesNotFoolTouchReaction() {
+        val smallW = 162
+        val smallH = 360
+        val frameW = 1080
+        val frameH = 2400
+        val before = Bitmap.createBitmap(smallW, smallH, Bitmap.Config.ARGB_8888)
+        before.eraseColor(Color.WHITE)
+
+        // Tap / long-press on bottom-right tab ("我的" at 972, 2330).
+        val local = touchLocalRegion(972, 2330, frameW, frameH, smallW, smallH)
+        assertTrue(local.bottom == smallH && local.right == smallW)
+        assertTrue("bottom tab local region must exclude top carousel area", local.top > 250)
+
+        // Case 1: Flash-sale countdown timer ticks in the middle of the page (~0.25% of pixels).
+        val afterCountdown = before.copy(Bitmap.Config.ARGB_8888, true)
+        Canvas(afterCountdown).drawRect(60f, 120f, 80f, 132f, Paint().apply { color = Color.BLACK })
+        assertFalse(
+            touchEvidencesReaction(
+                pageChanged = false,
+                activityChanged = false,
+                wholeRatio = Change.ratio(before, afterCountdown),
+                localRatio = Change.ratio(before, afterCountdown, local),
+                targetInMovingMask = false,
+                hasTargetPoint = true,
+            ),
+        )
+
+        // Case 2: Large top promo banner carousel slides (~15% of screen) while HyperOS dropped the bottom-right tap.
+        val afterCarousel = before.copy(Bitmap.Config.ARGB_8888, true)
+        Canvas(afterCarousel).drawRect(0f, 30f, smallW.toFloat(), 84f, Paint().apply { color = Color.RED })
+        val carouselRatio = Change.ratio(before, afterCarousel)
+        assertTrue("carousel banner changes >10% of screen", carouselRatio > 0.10)
+        assertFalse(
+            "distant carousel slide must NOT count as touch reaction",
+            touchEvidencesReaction(
+                pageChanged = false,
+                activityChanged = false,
+                wholeRatio = carouselRatio,
+                localRatio = Change.ratio(before, afterCarousel, local),
+                targetInMovingMask = false,
+                hasTargetPoint = true,
+            ),
+        )
+        // Same 15% banner also must not fool a scroll/swipe/drag gesture check.
+        assertFalse(
+            touchEvidencesReaction(
+                pageChanged = false,
+                activityChanged = false,
+                wholeRatio = carouselRatio,
+                localRatio = null,
+                targetInMovingMask = false,
+                hasTargetPoint = false,
+            ),
+        )
+
+        // Case 3: Genuine local reaction right at the tapped tab (ripple / active icon highlight).
+        val afterLocal = before.copy(Bitmap.Config.ARGB_8888, true)
+        Canvas(afterLocal).drawRect(130f, 336f, 158f, 356f, Paint().apply { color = Color.BLUE })
+        assertTrue(
+            touchEvidencesReaction(
+                pageChanged = false,
+                activityChanged = false,
+                wholeRatio = Change.ratio(before, afterLocal),
+                localRatio = Change.ratio(before, afterLocal, local),
+                targetInMovingMask = false,
+                hasTargetPoint = true,
+            ),
+        )
+        // Unless the tapped spot itself lies inside a known moving mask.
+        assertFalse(
+            touchEvidencesReaction(
+                pageChanged = false,
+                activityChanged = false,
+                wholeRatio = Change.ratio(before, afterLocal),
+                localRatio = Change.ratio(before, afterLocal, local),
+                targetInMovingMask = true,
+                hasTargetPoint = true,
+            ),
+        )
+
+        // Case 4: Full page/tab transition (>=25%), window change, or top-activity change always counts as reached.
+        assertTrue(touchEvidencesReaction(true, false, 0.0, 0.0, targetInMovingMask = true, hasTargetPoint = true))
+        assertTrue(touchEvidencesReaction(false, true, 0.0, 0.0, targetInMovingMask = true, hasTargetPoint = true))
+        assertTrue(touchEvidencesReaction(false, false, 0.30, 0.0, targetInMovingMask = true, hasTargetPoint = true))
+        assertTrue(touchEvidencesReaction(false, false, 0.22, null, targetInMovingMask = false, hasTargetPoint = false))
+
+        before.recycle()
+        afterCountdown.recycle()
+        afterCarousel.recycle()
+        afterLocal.recycle()
+    }
+
+    @Test
+    fun blockedPressAndCoordinateOrNonClickableTapsFallBackToWake() {
+        // Coordinate tap/press (`tap 972 2330`, `press 972 2330 800ms`) with screen off + blocked -> WAKE_THEN_TOUCH.
+        assertEquals(
+            InputRoute.Route.WAKE_THEN_TOUCH,
+            InputRoute.choose(InputReach.Reach.BLOCKED, InputRoute.Kind.POINT_OR_GESTURE, hasNode = false, wakeEnabled = true),
+        )
+        // Element tap/press whose React Native / custom view has no clickable/long-clickable a11y node -> WAKE_THEN_TOUCH.
+        assertEquals(
+            InputRoute.Route.WAKE_THEN_TOUCH,
+            InputRoute.choose(InputReach.Reach.BLOCKED, InputRoute.Kind.ELEMENT_TAP, hasNode = false, wakeEnabled = true),
+        )
+        assertEquals(
+            InputRoute.Route.WAKE_THEN_TOUCH,
+            InputRoute.choose(InputReach.Reach.BLOCKED, InputRoute.Kind.ELEMENT_PRESS, hasNode = false, wakeEnabled = true),
+        )
+        // Without wake_when_needed, cleanly refuses instead of silently missing.
+        assertEquals(
+            InputRoute.Route.REFUSE,
+            InputRoute.choose(InputReach.Reach.BLOCKED, InputRoute.Kind.POINT_OR_GESTURE, hasNode = false, wakeEnabled = false),
         )
     }
 }

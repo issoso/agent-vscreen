@@ -192,12 +192,16 @@ internal object InputReach {
     }
 
     /**
-     * Clear screen-reaction observations for [displayId] (e.g. when launching another app on the same display).
-     * Hard system-reported `"injection"` drops are preserved until the phone screen comes on.
+     * Clear positive `"ok (via screen)"` observations for [displayId] when launching another app on the same display,
+     * so an earlier app's touch success does not mask a newly launched app's dropped touches.
+     * Proven `BLOCKED` observations (both `"screen"` and `"injection"`) are preserved until expiry or screen-on.
      */
-    fun forgetScreenObserved(displayId: Int) = synchronized(cache) {
-        if (observed[displayId]?.via == "screen") observed.remove(displayId)
-        cache.keys.removeAll { it.displayId == displayId }
+    fun forgetScreenOk(displayId: Int) = synchronized(cache) {
+        val o = observed[displayId]
+        if (o != null && o.via == "screen" && o.reached) {
+            observed.remove(displayId)
+            cache.keys.removeAll { it.displayId == displayId }
+        }
     }
 
     /** The phone screen came on: what was learned while it was off no longer holds. */
