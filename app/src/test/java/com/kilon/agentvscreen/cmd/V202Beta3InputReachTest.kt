@@ -2,9 +2,7 @@ package com.kilon.agentvscreen.cmd
 
 import android.app.Application
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import com.kilon.agentvscreen.I18n
 import com.kilon.agentvscreen.core.Change
 import com.kilon.agentvscreen.core.InputReach
@@ -330,23 +328,28 @@ class V202Beta3InputReachTest {
         )
     }
 
+    private fun blankBitmap(w: Int, h: Int, fill: Int = Color.WHITE): Bitmap =
+        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply { eraseColor(fill) }
+
+    private fun fillRect(b: Bitmap, l: Int, t: Int, r: Int, bt: Int, color: Int) {
+        for (y in t until bt) for (x in l until r) b.setPixel(x, y, color)
+    }
+
     @Test
     fun animatedCarouselOrCountdownFarFromTapDoesNotFoolTouchReaction() {
         val smallW = 162
         val smallH = 360
         val frameW = 1080
         val frameH = 2400
-        val before = Bitmap.createBitmap(smallW, smallH, Bitmap.Config.ARGB_8888)
-        before.eraseColor(Color.WHITE)
+        val before = blankBitmap(smallW, smallH)
 
         // Tap / long-press on bottom-right tab ("我的" at 972, 2330).
         val local = touchLocalRegion(972, 2330, frameW, frameH, smallW, smallH)
         assertTrue(local.bottom == smallH && local.right == smallW)
         assertTrue("bottom tab local region must exclude top carousel area", local.top > 250)
 
-        // Case 1: Flash-sale countdown timer ticks in the middle of the page (~0.25% of pixels).
-        val afterCountdown = before.copy(Bitmap.Config.ARGB_8888, true)
-        Canvas(afterCountdown).drawRect(60f, 120f, 80f, 132f, Paint().apply { color = Color.BLACK })
+        // Case 1: Flash-sale countdown timer ticks in the middle of the page (~0.4% of pixels).
+        val afterCountdown = blankBitmap(smallW, smallH).also { fillRect(it, 60, 120, 80, 132, Color.BLACK) }
         assertFalse(
             touchEvidencesReaction(
                 pageChanged = false,
@@ -359,8 +362,7 @@ class V202Beta3InputReachTest {
         )
 
         // Case 2: Large top promo banner carousel slides (~15% of screen) while HyperOS dropped the bottom-right tap.
-        val afterCarousel = before.copy(Bitmap.Config.ARGB_8888, true)
-        Canvas(afterCarousel).drawRect(0f, 30f, smallW.toFloat(), 84f, Paint().apply { color = Color.RED })
+        val afterCarousel = blankBitmap(smallW, smallH).also { fillRect(it, 0, 30, smallW, 84, Color.RED) }
         val carouselRatio = Change.ratio(before, afterCarousel)
         assertTrue("carousel banner changes >10% of screen", carouselRatio > 0.10)
         assertFalse(
@@ -387,8 +389,7 @@ class V202Beta3InputReachTest {
         )
 
         // Case 3: Genuine local reaction right at the tapped tab (ripple / active icon highlight).
-        val afterLocal = before.copy(Bitmap.Config.ARGB_8888, true)
-        Canvas(afterLocal).drawRect(130f, 336f, 158f, 356f, Paint().apply { color = Color.BLUE })
+        val afterLocal = blankBitmap(smallW, smallH).also { fillRect(it, 130, 336, 158, 356, Color.BLUE) }
         assertTrue(
             touchEvidencesReaction(
                 pageChanged = false,
