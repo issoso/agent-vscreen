@@ -172,6 +172,7 @@ fun SettingsTab(bottom: Dp) {
             val detected = com.kilon.agentvscreen.host.ShizukuManager.providerLabel()
             val pvSummary = when {
                 pv.state == com.kilon.agentvscreen.host.ShizukuManager.State.READY -> pv.label
+                com.kilon.agentvscreen.host.Privileged.isRootSleeping() -> tr(S.tailnet_on_demand_standby)
                 pv.via == com.kilon.agentvscreen.host.Privileged.Via.SHIZUKU && detected != null ->
                     tr(S.settings_detected, detected) + com.kilon.agentvscreen.host.Privileged.notReadyHint().take(48)
                 android.os.Build.VERSION.SDK_INT >= 37 && pv.via == com.kilon.agentvscreen.host.Privileged.Via.SHIZUKU ->

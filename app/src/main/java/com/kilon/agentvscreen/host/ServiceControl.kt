@@ -34,6 +34,13 @@ object ServiceControl {
 
     @Volatile var wokeAt = 0L; private set
     @Volatile var wokeBy: String? = null; private set
+    /** Bumped on every mode change / wake so a delayed [sleptOnDemand] shutdown never kills a freshly woken daemon. */
+    private val sleepGen = java.util.concurrent.atomic.AtomicLong(0)
+
+    internal fun currentSleepGenForTest(): Long = sleepGen.get()
+
+    internal fun shouldFinishOnDemandSleep(gen: Long, state: State, alive: Boolean): Boolean =
+        gen == sleepGen.get() && state == State.HIDDEN && !alive
 
     fun now(ctx: Context): State = when {
         ThermalGuard.locked -> State.BLOCKED
@@ -52,8 +59,10 @@ object ServiceControl {
 
     fun turnOn(ctx: Context, why: String) {
         if (ThermalGuard.locked) return
+        sleepGen.incrementAndGet()
         val wasOff = Prefs.blocked(ctx)
         Prefs.setServiceOn(ctx, true); Prefs.setBlocked(ctx, false)
+        Privileged.wakeRootIfNeeded(ctx, "service on: $why", includeIdle = wasOff)
         HostService.start(ctx)
         if (wasOff) { restoreAfterOff(ctx); runCatching { Wake.arm(ctx) } }
         now(ctx)
@@ -80,6 +89,7 @@ object ServiceControl {
      * screen service process, and at last this app's own process once none of its pages is open.
      */
     fun block(ctx: Context, why: String) {
+        sleepGen.incrementAndGet()
         val app = ctx.applicationContext
         val publicWasOn = PublicAccess.enabled
         offPrefs(app).edit().putBoolean(K_PUBLIC_WAS_ON, publicWasOn).apply()
@@ -102,7 +112,7 @@ object ServiceControl {
             // otherwise outlives us so a restarted app can adopt its screen), then our own process when unseen.
             runCatching { Thread.sleep(1_500) }
             if (!Prefs.blocked(app)) return@Thread
-            runCatching { com.kilon.agentvscreen.core.VScreenRemoteDisplay.shutdown() }
+            runCatching { com.kilon.agentvscreen.core.VScreenRemoteDisplay.shutdown(forSleep = true) }
             exitWhenUnseen(app)
         }, "vscreen-off").apply { isDaemon = true }.start()
     }
@@ -164,6 +174,7 @@ object ServiceControl {
     /** From blocked back to hidden (woken on demand) without turning it on. */
     fun allow(ctx: Context, why: String) {
         if (ThermalGuard.locked) return
+        sleepGen.incrementAndGet()
         val wasOff = Prefs.blocked(ctx)
         Prefs.setBlocked(ctx, false); now(ctx)
         HostService.ensureServer(ctx)
@@ -175,9 +186,15 @@ object ServiceControl {
     fun wake(ctx: Context, why: String): Boolean {
         when (now(ctx)) {
             State.BLOCKED -> { AppLogger.info("ServiceControl", "not woken ($why): blocked"); return false }
-            State.ON -> if (!HostService.isAlive) HostService.start(ctx)
+            State.ON -> {
+                sleepGen.incrementAndGet()
+                Privileged.wakeRootIfNeeded(ctx, "wake: $why")
+                if (!HostService.isAlive) HostService.start(ctx)
+            }
             State.HIDDEN -> {
+                sleepGen.incrementAndGet()
                 wokeAt = System.currentTimeMillis(); wokeBy = why
+                Privileged.wakeRootIfNeeded(ctx, "wake: $why")
                 if (!HostService.isAlive) { AppLogger.info("ServiceControl", "woken: $why"); HostService.start(ctx) }
             }
         }
@@ -218,10 +235,11 @@ object ServiceControl {
      */
     fun sleptOnDemand(ctx: Context) {
         val app = ctx.applicationContext
+        val gen = sleepGen.incrementAndGet()
         Thread({
             runCatching { Thread.sleep(1_500) }
-            if (now(app) != State.HIDDEN || HostService.isAlive) return@Thread
-            runCatching { com.kilon.agentvscreen.core.VScreenRemoteDisplay.shutdown() }
+            if (!shouldFinishOnDemandSleep(gen, now(app), HostService.isAlive)) return@Thread
+            runCatching { com.kilon.agentvscreen.core.VScreenRemoteDisplay.shutdown(forSleep = true) }
             AppLogger.info("ServiceControl", "on demand: screen service ended")
         }, "vscreen-on-demand-sleep").apply { isDaemon = true }.start()
     }

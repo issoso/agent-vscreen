@@ -284,6 +284,11 @@ object BackgroundOperation {
             val inTurn = owner != null && synchronized(lock) { tasks.containsKey(owner) }
             // 2.0.2-beta2: on demand the screen closes soon after the turn, but not while the user is looking at this
             // app (the full-screen page or the home preview of what the agent left): look again once they leave.
+            if (idleReleaseOnDemand && !onDemand() && display != null) {
+                idleReleaseAt = 0L
+                mainHandler.post { scheduleIdleRelease() }
+                return@Thread
+            }
             if (idleReleaseOnDemand && com.kilon.agentvscreen.host.AppFront.visible && display != null) {
                 idleReleaseAt = 0L
                 mainHandler.post { scheduleIdleRelease() }
@@ -520,11 +525,15 @@ object BackgroundOperation {
             )
             // A READY connection whose privilege disappeared is no longer real.
             if (next.connection == Connection.READY && priv != Privilege.READY) {
-                next = next.copy(
-                    connection = Connection.ERROR,
-                    connectionError = tr(S.background_operation_privileged_connection_lost, com.kilon.agentvscreen.host.Privileged.name(), priv.label()),
-                    needsExplicitReconnect = true,
-                )
+                next = if (com.kilon.agentvscreen.host.Privileged.isRootSleeping()) {
+                    next.copy(connection = Connection.DISCONNECTED, connectionError = null, needsExplicitReconnect = false)
+                } else {
+                    next.copy(
+                        connection = Connection.ERROR,
+                        connectionError = tr(S.background_operation_privileged_connection_lost, com.kilon.agentvscreen.host.Privileged.name(), priv.label()),
+                        needsExplicitReconnect = true,
+                    )
+                }
             }
             next
         }
@@ -541,6 +550,14 @@ object BackgroundOperation {
         }
         _state.update { it.copy(connection = Connection.CONNECTING, connectionError = null) }
         refreshStatus()
+        if (_state.value.privilege != Privilege.READY &&
+            com.kilon.agentvscreen.host.Privileged.via == com.kilon.agentvscreen.host.Privileged.Via.ROOT &&
+            com.kilon.agentvscreen.host.RootBackend.canAutoStart()
+        ) {
+            appContext?.let { com.kilon.agentvscreen.host.RootBackend.remember(it) }
+            com.kilon.agentvscreen.host.RootBackend.awaitBinder()
+            refreshStatus()
+        }
         val s = _state.value
         val error: String? = when (s.privilege) {
             Privilege.NOT_INSTALLED, Privilege.NOT_RUNNING, Privilege.NOT_AUTHORIZED -> com.kilon.agentvscreen.host.Privileged.notReadyHint()

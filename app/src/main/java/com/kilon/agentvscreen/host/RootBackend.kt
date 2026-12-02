@@ -33,7 +33,7 @@ object RootBackend {
     private const val SU_TIMEOUT_S = 40L
     private const val BINDER_WAIT_S = 10L
 
-    enum class Phase { IDLE, STARTING, READY, NO_SU, DENIED, FAILED }
+    enum class Phase { IDLE, SLEEPING, STARTING, READY, NO_SU, DENIED, FAILED }
 
     private val _phase = MutableStateFlow(Phase.IDLE)
     val phaseFlow: StateFlow<Phase> = _phase.asStateFlow()
@@ -45,34 +45,56 @@ object RootBackend {
     @Volatile var lastError: String? = null; private set
     @Volatile private var onChange: () -> Unit = {}
     @Volatile private var latch = CountDownLatch(1)
+    private val startLock = Any()
     private val starting = AtomicBoolean(false)
+    /** True while restarting from [Phase.SLEEPING] so readiness/UI do not flash a blocking error mid-wake. */
+    @Volatile private var wakingFromSleep = false
+    @Volatile private var stoppingThread: Thread? = null
     /** Restarts after an unexpected death, so a crash loop does not ask su forever. */
     private val restarts = ArrayDeque<Long>()
 
     fun init(onChange: () -> Unit) { this.onChange = onChange }
 
     private fun changed(p: Phase, error: String? = lastError) {
+        if (p != Phase.STARTING) wakingFromSleep = false
         _phase.value = p; lastError = error
         runCatching { onChange() }
     }
 
+    /** True when stopped for on-demand sleep (or currently waking back up from it). */
+    fun isSleepingOrWaking(): Boolean =
+        binder?.isBinderAlive != true && (phase == Phase.SLEEPING || (wakingFromSleep && (phase == Phase.STARTING || starting.get())))
+
+    /** True when a wake / connect / status call should automatically start or wait on Root. */
+    fun canAutoStart(): Boolean =
+        binder?.isBinderAlive != true && (phase == Phase.SLEEPING || phase == Phase.STARTING || starting.get())
+
     /** Start (or adopt) the root service in the background. Safe to call often: one start runs at a time. */
     fun start(ctx: Context, reason: String) {
         if (binder?.isBinderAlive == true) return
-        if (!starting.compareAndSet(false, true)) return
-        latch = CountDownLatch(1)
         val app = ctx.applicationContext
-        appCtx = app
+        val runLatch = synchronized(startLock) {
+            if (binder?.isBinderAlive == true) return
+            if (!starting.compareAndSet(false, true)) return
+            wakingFromSleep = (_phase.value == Phase.SLEEPING)
+            CountDownLatch(1).also { latch = it; appCtx = app }
+        }
         Thread({
-            try { launch(app, reason) } catch (t: Throwable) {
+            try { launch(app, reason, runLatch) } catch (t: Throwable) {
                 AppLogger.warning(TAG, "start failed: ${t.message}")
                 changed(Phase.FAILED, t.message)
-            } finally { starting.set(false) }
+            } finally {
+                starting.set(false)
+                runLatch.countDown()
+            }
         }, "vscreen-root-start").apply { isDaemon = true }.start()
     }
 
-    private fun launch(app: Context, reason: String) {
+    private fun launch(app: Context, reason: String, runLatch: CountDownLatch) {
         changed(Phase.STARTING, null)
+        // Ensure a recent on-demand stop finishes tearing down the old daemon/Gate before su checks the pid file.
+        val prevStop = synchronized(startLock) { stoppingThread }
+        prevStop?.let { runCatching { it.join(2_000L) } }
         val apk = app.applicationInfo.sourceDir
         val user = android.os.Process.myUid() / 100_000
         val script = script(app.packageName, BuildConfig.VERSION_CODE, apk, user)
@@ -93,7 +115,7 @@ object RootBackend {
         AppLogger.info(TAG, "su ($reason) exit=${if (exited) p.exitValue() else "timeout"}: ${text.take(600)}")
         val verdict = verdict(exited, if (exited) p.exitValue() else -1, text)
         if (verdict != null) return changed(verdict.first, verdict.second)
-        if (!latch.await(BINDER_WAIT_S, TimeUnit.SECONDS) || binder == null) {
+        if (!runLatch.await(BINDER_WAIT_S, TimeUnit.SECONDS) || binder == null) {
             return changed(Phase.FAILED, tr(S.root_backend_the_root_service_started_but) + text.lines().takeLast(3).joinToString(" / ").take(300))
         }
     }
@@ -198,21 +220,76 @@ object RootBackend {
     fun awaitBinder(): Result<IBinder> {
         binder?.takeIf { it.isBinderAlive }?.let { return Result.success(it) }
         appCtx?.let { start(it, "service call") }
-        latch.await(if (phase == Phase.STARTING || starting.get()) SU_TIMEOUT_S else 1L, TimeUnit.SECONDS)
+        val l = synchronized(startLock) { latch }
+        l.await(if (phase == Phase.STARTING || starting.get()) SU_TIMEOUT_S else 1L, TimeUnit.SECONDS)
         return binder?.takeIf { it.isBinderAlive }?.let { Result.success(it) }
             ?: Result.failure(IllegalStateException(lastError ?: tr(S.root_backend_the_root_service_is_not)))
     }
 
-    /** Stops the root service: screens released, sound given back, process gone (switching to Shizuku). */
-    fun stop() {
-        val b = binder ?: return
-        binder = null
-        Thread({
-            val d = Parcel.obtain(); val r = Parcel.obtain()
-            runCatching { b.transact(VScreenDisplayService.DESTROY_CODE, d, r, 0) } // the service exits inside: DeadObject is expected
-            d.recycle(); r.recycle()
-        }, "vscreen-root-stop").apply { isDaemon = true }.start()
-        changed(Phase.IDLE, null)
+    /**
+     * Stops the root service: screens released, sound given back, process gone.
+     * [sleeping]: true when stopped for on-demand sleep / service off so it rests in [Phase.SLEEPING]
+     * (suppressing blocking permission errors and restarting automatically on the next wake or command)
+     * instead of dropping back to [Phase.IDLE].
+     */
+    fun stop(sleeping: Boolean = false) {
+        var notify = false
+        val stopThread: Thread? = synchronized(startLock) {
+            val b = binder
+            if (b == null) {
+                if (!sleeping && _phase.value == Phase.SLEEPING) {
+                    wakingFromSleep = false
+                    _phase.value = Phase.IDLE
+                    lastError = null
+                    notify = true
+                }
+                null
+            } else {
+                binder = null
+                wakingFromSleep = false
+                _phase.value = if (sleeping) Phase.SLEEPING else Phase.IDLE
+                lastError = null
+                notify = true
+                Thread({
+                    val d = Parcel.obtain(); val r = Parcel.obtain()
+                    runCatching { b.transact(VScreenDisplayService.DESTROY_CODE, d, r, 0) } // the service exits inside: DeadObject is expected
+                    d.recycle(); r.recycle()
+                }, "vscreen-root-stop").apply { isDaemon = true; start() }.also { stoppingThread = it }
+            }
+        }
+        if (!notify) return
+        // Off the main thread, wait briefly for DESTROY_CODE to close Gate on 18765 before ApiServer rebinds directly.
+        if (stopThread != null) {
+            val onMain = runCatching { android.os.Looper.myLooper() == android.os.Looper.getMainLooper() }.getOrDefault(false)
+            if (!onMain) runCatching { stopThread.join(1_000L) }
+        }
+        runCatching { onChange() }
+    }
+
+    internal fun resetForTest(clearAppCtx: Boolean = false) {
+        synchronized(startLock) {
+            binder = null
+            uid = -1
+            lastError = null
+            wakingFromSleep = false
+            starting.set(false)
+            stoppingThread = null
+            if (clearAppCtx) appCtx = null
+            latch = CountDownLatch(1)
+            _phase.value = Phase.IDLE
+        }
+        synchronized(restarts) { restarts.clear() }
+        runCatching { onChange() }
+    }
+
+    internal fun setPhaseForTest(p: Phase, waking: Boolean = false, error: String? = null) {
+        synchronized(startLock) {
+            if (p != Phase.READY) binder = null
+            wakingFromSleep = waking
+            _phase.value = p
+            lastError = error
+        }
+        runCatching { onChange() }
     }
 
     /** su in one of the usual places, readable by apps (Magisk keeps it visible; KernelSU only for granted apps). */

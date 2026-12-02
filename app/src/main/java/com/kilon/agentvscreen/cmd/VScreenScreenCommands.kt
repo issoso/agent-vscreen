@@ -53,6 +53,13 @@ private fun fixWhat(code: String): String? = when (code) {
 // ── status / state ────────────────────────────────────────────────────
 
 internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): NativeOffloadResult {
+    if (com.kilon.agentvscreen.host.Privileged.via == com.kilon.agentvscreen.host.Privileged.Via.ROOT &&
+        com.kilon.agentvscreen.host.RootBackend.canAutoStart()
+    ) {
+        com.kilon.agentvscreen.host.RootBackend.remember(context)
+        com.kilon.agentvscreen.host.RootBackend.awaitBinder()
+        BackgroundOperation.refreshStatus()
+    }
     // After an app restart the screen may still live in the Shizuku service: adopt it now.
     if (sid != null && BackgroundOperation.state.value.let { it.enabled && it.displayId == null && !it.needsExplicitReconnect }) {
         com.kilon.agentvscreen.host.quiet("VScreenScreenCommands:55") { BackgroundOperation.acquire(sid, create = false) }
@@ -235,17 +242,23 @@ internal fun VScreenOffloadHandler.fixOne(sid: String?, code: String, args: Offl
         }
         "no_privilege" -> {
             val viaRoot = com.kilon.agentvscreen.host.Privileged.via == com.kilon.agentvscreen.host.Privileged.Via.ROOT
+            if (viaRoot && com.kilon.agentvscreen.host.RootBackend.canAutoStart()) {
+                com.kilon.agentvscreen.host.RootBackend.remember(context)
+                com.kilon.agentvscreen.host.RootBackend.awaitBinder()
+                BackgroundOperation.refreshStatus()
+            }
+            val cur = BackgroundOperation.state.value
             val srcName = com.kilon.agentvscreen.host.Privileged.name()
             val steps = if (viaRoot) {
-                if (s.privilege.name == "READY") tr(S.vscreen_screen_commands_root_is_available)
+                if (cur.privilege.name == "READY") tr(S.vscreen_screen_commands_root_is_available)
                 else com.kilon.agentvscreen.host.Privileged.notReadyHint()
-            } else when (s.privilege.name) {
+            } else when (cur.privilege.name) {
                 "NOT_INSTALLED" -> tr(S.vscreen_screen_commands_shizuku_or_a_compatible_fork)
                 "NOT_RUNNING" -> tr(S.vscreen_screen_commands_is_not_running_it_stops, srcName)
                 "NOT_AUTHORIZED" -> tr(S.vscreen_screen_commands_agent_vscreen_has_no_permission, srcName)
                 else -> tr(S.vscreen_screen_commands_is_available, srcName)
             }
-            if (s.privilege.name == "READY") return true to steps
+            if (cur.privilege.name == "READY") return true to steps
             var opened = ""
             if (args.hasFlag("open") && !viaRoot) {
                 val pm = context.packageManager
