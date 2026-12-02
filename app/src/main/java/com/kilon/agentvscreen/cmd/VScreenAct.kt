@@ -1371,9 +1371,14 @@ internal fun VScreenOffloadHandler.runSegment(
             // 2.0.2-beta3 (#48): screen off and nothing says beforehand whether touches get through: this touch is the test.
             val touchTest = VScreenAwake.screenOff && reachBefore == InputReach.Reach.UNKNOWN && step.kind in TOUCH_TEST_KINDS
             val touchBefore = if (touchTest) d.latestFrame()?.let { VScreenPerception.small(it) } else null
+            val touchTopBefore = if (touchTest) runCatching { VScreenShell.topActivity(d.displayId) }.getOrNull() else null
+            val touchPageBefore = if (touchTest) com.kilon.agentvscreen.host.VScreenAccessibilityService.pageChangedAt(d.displayId) else 0L
             var done1 = try { doAction(sid, d, step, ctxAct, lastTap) } catch (t: Throwable) { touchBefore?.recycle(); throw t }
             if (touchTest) {
-                val reached = try { done1.miss != null || done1.via != null || touchReached(d, touchBefore) } finally { touchBefore?.recycle() }
+                val touchPoint = ctxAct.point.takeIf { step.kind == StepKind.TAP || step.kind == StepKind.PRESS }
+                val reached = try {
+                    done1.miss != null || done1.via != null || touchReached(d, touchBefore, touchPoint, touchTopBefore, touchPageBefore)
+                } finally { touchBefore?.recycle() }
                 // Dropped: nothing happened in the app, so doing it again cannot double it. The display now probes blocked,
                 // and the second try takes the blocked route (accessibility, waking the screen, or INPUT_BLOCKED_SCREEN_OFF).
                 if (!reached) done1 = doAction(sid, d, step, ctxAct, lastTap)
@@ -2269,27 +2274,119 @@ private fun VScreenOffloadHandler.tryA11yFallback(
 /** How long a touch on an unproven display may take to show any change before it counts as dropped. */
 internal const val TOUCH_REACT_MS = 1_500L
 
+/** Whole-screen non-masked pixel change ratio that proves a page/tab transition even on animated home screens. */
+internal const val TOUCH_PAGE_CHANGE = 0.25
+
+/** Local pixel change ratio inside the touched control's neighborhood that proves a tap/press reaction. */
+internal const val TOUCH_LOCAL_CHANGE = 0.03
+
+/** Whole-screen non-masked pixel change ratio for scroll/swipe/drag when no single tap point applies. */
+internal const val TOUCH_GESTURE_CHANGE = 0.18
+
+/**
+ * Neighborhood of frame point ([tx], [ty]) in the scaled [smallW]×[smallH] comparison bitmap.
+ * Wide enough to include a tapped button's ripple/highlight, tab indicator, or row toggle, while excluding
+ * unrelated promo carousels / countdown timers elsewhere on an animated home page.
+ */
+internal fun touchLocalRegion(
+    tx: Int,
+    ty: Int,
+    frameW: Int,
+    frameH: Int,
+    smallW: Int,
+    smallH: Int,
+): Rect {
+    val sx = (tx.toLong() * smallW / maxOf(1, frameW)).toInt().coerceIn(0, maxOf(0, smallW - 1))
+    val sy = (ty.toLong() * smallH / maxOf(1, frameH)).toInt().coerceIn(0, maxOf(0, smallH - 1))
+    val rx = maxOf(24, (smallW * 0.25).roundToInt())
+    val ry = maxOf(24, (smallH * 0.12).roundToInt())
+    return Rect(
+        (sx - rx).coerceAtLeast(0),
+        (sy - ry).coerceAtLeast(0),
+        (sx + rx).coerceAtMost(smallW),
+        (sy + ry).coerceAtMost(smallH),
+    )
+}
+
+/**
+ * Pure decision for whether post-touch evidence proves a screen-off touch reached the app rather than
+ * an unrelated promo carousel, countdown timer, or floating icon animating elsewhere on screen.
+ */
+internal fun touchEvidencesReaction(
+    pageChanged: Boolean,
+    activityChanged: Boolean,
+    wholeRatio: Double,
+    localRatio: Double?,
+    targetInMovingMask: Boolean,
+    hasTargetPoint: Boolean,
+): Boolean {
+    if (pageChanged || activityChanged) return true
+    if (wholeRatio >= TOUCH_PAGE_CHANGE) return true
+    if (hasTargetPoint) {
+        return !targetInMovingMask && localRatio != null && localRatio >= TOUCH_LOCAL_CHANGE
+    }
+    return wholeRatio >= TOUCH_GESTURE_CHANGE
+}
+
 /**
  * 2.0.2-beta3 (#48, HyperOS 3.0: with the phone screen off every injected touch was dropped while the display said it
  * was interactive): after a touch on a display whose input reach is unknown, did it get to the app? False when the
- * screen service reported the event dropped, or when not one pixel changed within [TOUCH_REACT_MS]; true when the
- * picture changed, or when there is no picture to judge by. Either answer is remembered by [InputReach] until the
- * phone screen comes on (a "reached" for a minute), so only the first touch after the screen goes off pays the wait.
+ * screen service reported the event dropped, or when no genuine reaction (window/activity change, whole-page change,
+ * local change around a tap/press target, or substantial gesture movement) occurred within [TOUCH_REACT_MS].
  */
-internal fun touchReached(d: VScreenDisplay, before: Bitmap?): Boolean {
+internal fun touchReached(
+    d: VScreenDisplay,
+    before: Bitmap?,
+    targetPoint: Pair<Int, Int>? = null,
+    topBefore: String? = null,
+    pageAtBefore: Long = 0L,
+): Boolean {
     if (InputReach.probe(d.displayId, force = true) == InputReach.Reach.BLOCKED) return false
     if (before == null) return true
-    val mask = VScreenPerception.mask(d.displayId)
+    val mask = VScreenPerception.mask(d.displayId, MotionTrack.LOOK_SPAN_MS)
+    val skip = if (mask != null && !mask.mostly) mask.rectsIn(before.width, before.height) else emptyList()
+    val localRect = targetPoint?.let { (tx, ty) ->
+        touchLocalRegion(tx, ty, d.width, d.height, before.width, before.height)
+    }
+    val targetInMask = targetPoint != null && mask != null && (mask.mostly || mask.covers(targetPoint.first, targetPoint.second))
     val t0 = SystemClock.elapsedRealtime()
     var seen = d.version
     var judged = false
+    var lastTopCheck = 0L
     while (true) {
-        val same = d.latestFrame()?.let { VScreenPerception.small(it) }?.let { after ->
-            try { Change.same(before, after, Change.Level.TINY, skip = mask?.rectsIn(after.width, after.height).orEmpty()) } finally { after.recycle() }
+        val now = SystemClock.elapsedRealtime()
+        val pageChanged = com.kilon.agentvscreen.host.VScreenAccessibilityService.pageChangedAt(d.displayId) > pageAtBefore
+        val activityChanged = if (topBefore != null && (lastTopCheck == 0L || now - lastTopCheck >= 250L)) {
+            lastTopCheck = now
+            runCatching { VScreenShell.topActivity(d.displayId) }.getOrNull()?.let { it != topBefore } == true
+        } else false
+        var wholeRatio = -1.0
+        var localRatio: Double? = null
+        d.latestFrame()?.let { VScreenPerception.small(it) }?.let { after ->
+            try {
+                wholeRatio = Change.ratio(before, after, null, skip)
+                if (localRect != null && !targetInMask) {
+                    val lr = Change.ratio(before, after, localRect, skip)
+                    if (lr >= 0.0) localRatio = lr
+                }
+            } finally {
+                after.recycle()
+            }
         }
-        if (same == false) { InputReach.noteObserved(d.displayId, true, "screen"); return true }
-        if (same == true) judged = true
-        if (SystemClock.elapsedRealtime() - t0 >= TOUCH_REACT_MS) break
+        if (wholeRatio >= 0.0) judged = true
+        if (touchEvidencesReaction(
+                pageChanged = pageChanged,
+                activityChanged = activityChanged,
+                wholeRatio = wholeRatio,
+                localRatio = localRatio,
+                targetInMovingMask = targetInMask,
+                hasTargetPoint = targetPoint != null,
+            )
+        ) {
+            InputReach.noteObserved(d.displayId, true, "screen")
+            return true
+        }
+        if (now - t0 >= TOUCH_REACT_MS) break
         d.awaitNewFrame(seen, 100, urgent = true); seen = d.version
     }
     if (!judged) return true
