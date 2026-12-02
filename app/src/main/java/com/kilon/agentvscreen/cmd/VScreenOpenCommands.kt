@@ -74,6 +74,8 @@ internal fun VScreenOffloadHandler.doLaunch(sid: String, pkg: String, orient: Bo
         }
         val r = VScreenShell.launch(d.displayId, pkg, null, mode)
         if (!r.ok) throw ActionError(r.code, r.message)
+        // Positive screen-observed reach from an earlier app must not suppress touch testing on a new app; keep proven BLOCKED.
+        com.kilon.agentvscreen.core.InputReach.forgetScreenOk(d.displayId)
         facts.done += when (mode) {
             VScreenShell.LaunchMode.RESTART -> tr(S.vscreen_open_commands_cold_start, pkg)
             VScreenShell.LaunchMode.KEEP -> tr(S.vscreen_open_commands_open_the_screen_is_left, pkg)
