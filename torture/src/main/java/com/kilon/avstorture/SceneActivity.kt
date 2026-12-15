@@ -152,6 +152,7 @@ class SceneActivity : Activity() {
             "S14" -> buildS14FreezeTimer()
             "S15" -> buildS15SystemToast()
             "S16" -> buildS16PreciseSlider(rng, initOverride, targetOverride, ocrOnly)
+            "S17" -> root.addView(fieldScene(this, ocrOnly))
             else -> buildS01List()
         }
     }
