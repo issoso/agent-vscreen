@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -294,8 +295,8 @@ private fun QueryDraftCard(lesson: Teach.Result, name: String, canKeep: Boolean)
             status = tr(S.local_query_saved)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            status = tr(S.local_query_save_failed)
+        } catch (e: Exception) {
+            status = saveProblem(e)
         } finally { request = null }
     }
     Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(18.dp), lift = false).padding(14.dp),
@@ -337,19 +338,72 @@ private data class QueryLaunch(val item: LocalQuery, val option: Int, val epoch:
 private data class QueryFix(val item: LocalQuery, val step: Int, val epoch: Long, val choices: QueryRepairChoices)
 private data class QueryCardRead(val result: QueryReading)
 
+/** Words for a refusal the user can act on; anything else is the generic line (the code is never shown). */
+private fun saveProblem(e: Exception): String = when (e) {
+    is com.kilon.agentvscreen.cmd.QueryRefusal -> e.message?.takeIf { it.isNotBlank() } ?: tr(S.local_query_save_failed)
+    is com.kilon.agentvscreen.core.BackgroundOperation.ActionError -> e.message?.takeIf { it.isNotBlank() } ?: tr(S.local_query_save_failed)
+    else -> tr(S.local_query_save_failed)
+}
+
+/** Why a run stopped, in the user's words. The code stays inside the app. */
+private fun haltReason(code: String): String = tr(when (code) {
+    "NOT_AT_START" -> S.local_query_not_at_start
+    "PAGE_NOT_REACHED" -> S.local_query_page_not_reached
+    "APP_CHANGED" -> S.local_query_wrong_page
+    "NOT_FOUND" -> S.field_missing
+    "AMBIGUOUS" -> S.field_ambiguous
+    "UNSAFE_STEP" -> S.local_query_not_a_button
+    "CANCELLED", "USER_STOPPED" -> S.local_query_cancelled
+    "STALE_QUERY", "CONTROL_CHANGED", "FIELD_CHANGED" -> S.local_query_stale
+    "SIGNER_CHANGED" -> S.local_query_signer_changed
+    "STALE_ELEMENT", "TIMEOUT" -> S.local_query_timeout
+    "NO_FRAME" -> S.field_unavailable
+    else -> S.local_query_failed
+})
+
+/** Date and time: a reading from yesterday must not look like today's. */
+private fun whenText(ctx: android.content.Context, at: Long): String =
+    android.text.format.DateUtils.formatDateTime(ctx, at, android.text.format.DateUtils.FORMAT_SHOW_DATE or
+        android.text.format.DateUtils.FORMAT_SHOW_TIME or android.text.format.DateUtils.FORMAT_ABBREV_MONTH)
+
+/** What the list knows about each saved query besides its rules (read off the main thread). */
+private data class QueryFacts(val signerChanged: Boolean, val appUpdated: Boolean)
+
+/**
+ * 2.1.0-beta1: the page keeps touches away when another app's window covers it (the Run and Share buttons decide
+ * what the background screen does), like the private query panel did on its own before.
+ */
 @Composable
-internal fun LocalQueryDialog(generation: Long, onClose: () -> Unit) {
+private fun RefuseObscuredTouches() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val before = view.filterTouchesWhenObscured
+        view.filterTouchesWhenObscured = true
+        val dialog = (view.parent as? DialogWindowProvider)?.window
+        if (Build.VERSION.SDK_INT >= 31) dialog?.setHideOverlayWindows(true)
+        onDispose {
+            view.filterTouchesWhenObscured = before
+            if (Build.VERSION.SDK_INT >= 31) dialog?.setHideOverlayWindows(false)
+        }
+    }
+}
+
+@Composable
+internal fun LocalQueryDialog(generation: Long, startPrivate: Boolean = false, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val life = LocalLifecycleOwner.current.lifecycle
     var load by remember { mutableStateOf(0) }
-    var privatePanel by remember { mutableStateOf(false) }
+    var privatePanel by remember { mutableStateOf(startPrivate) }
     var items by remember { mutableStateOf<List<LocalQuery>?>(null) }
+    var facts by remember { mutableStateOf(emptyMap<String, QueryFacts>()) }
+    var setAside by remember { mutableStateOf(0) }
     var selected by remember { mutableStateOf<String?>(null) }
     var option by remember { mutableStateOf(0) }
     var launch by remember { mutableStateOf<QueryLaunch?>(null) }
-    var outcome by remember { mutableStateOf<QueryRun?>(null) }
-    var reading by remember { mutableStateOf<QueryCardRead?>(null) }
+    // Per query: the last run's outcome and the last value read, kept when the user looks at another query.
+    val outcomes = remember { androidx.compose.runtime.mutableStateMapOf<String, QueryRun>() }
+    val readings = remember { androidx.compose.runtime.mutableStateMapOf<String, QueryReading>() }
     var problem by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf(false) }
     var repair by remember { mutableStateOf<QueryFix?>(null) }
@@ -357,19 +411,31 @@ internal fun LocalQueryDialog(generation: Long, onClose: () -> Unit) {
     var remove by remember { mutableStateOf(false) }
     var restore by remember { mutableStateOf<Int?>(null) }
     val pending by rememberUpdatedState(launch)
-    val lifeReady = remember { java.util.concurrent.atomic.AtomicBoolean(life.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) }
+    // Observable, so Run is enabled again when the page comes back; the flag is read by the running query too.
+    var resumed by remember { mutableStateOf(life.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    val lifeReady = remember { AtomicBoolean(resumed) }
+    RefuseObscuredTouches()
     DisposableEffect(life) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            val ready = life.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+        val observer = LifecycleEventObserver { _, event ->
+            val ready = life.currentState.isAtLeast(Lifecycle.State.RESUMED) && event != Lifecycle.Event.ON_PAUSE
             lifeReady.set(ready)
-            if (!ready || event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) pending?.cancel?.set(true)
+            resumed = ready
+            if (!ready) pending?.cancel?.set(true)
         }
         life.addObserver(observer)
         onDispose { pending?.cancel?.set(true); lifeReady.set(false); life.removeObserver(observer) }
     }
     LaunchedEffect(load) {
         try {
-            items = withContext(Dispatchers.IO) { LocalQueries.list(ctx) }
+            val (list, known) = withContext(Dispatchers.IO) {
+                val list = LocalQueries.list(ctx)
+                list to list.associate { q ->
+                    q.id to QueryFacts(LocalQueries.signer(ctx, q.pkg) != q.signer, LocalQueries.appUpdated(ctx, q))
+                }
+            }
+            items = list
+            facts = known
+            if (LocalQueries.setAside > 0) { setAside = LocalQueries.setAside; LocalQueries.seenSetAside() }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -379,19 +445,18 @@ internal fun LocalQueryDialog(generation: Long, onClose: () -> Unit) {
     }
     LaunchedEffect(launch) {
         val go = launch ?: return@LaunchedEffect
-        val job = currentCoroutineContext()[Job]
         try {
-            val result = withContext(Dispatchers.IO) {
-                runLocalQuery(ctx, go.item, go.option, generation, go.epoch) {
-                    go.cancel.get() || !lifeReady.get() || job?.isActive == false
-                }
+            // Once taps may have started, the run is not cut off by the composition: it stops at its own checks
+            // (the cancel flag, the page in front, the screen and control), and its outcome is always recorded.
+            val result = withContext(NonCancellable + Dispatchers.IO) {
+                runLocalQuery(ctx, go.item, go.option, generation, go.epoch) { go.cancel.get() || !lifeReady.get() }
             }
-            outcome = result
-            (result as? QueryRun.Read)?.let { reading = QueryCardRead(it.value) }
+            outcomes[go.item.id] = result
+            (result as? QueryRun.Read)?.let { readings[go.item.id] = it.value }
         } finally { launch = null }
     }
 
-    fun resetView() { outcome = null; reading = null; problem = null; armRun = false; repair = null; remove = false; restore = null }
+    fun resetView() { problem = null; armRun = false; repair = null; remove = false; restore = null }
 
     fun <T> update(action: () -> T, done: (T) -> Unit) {
         editing = true
@@ -399,24 +464,26 @@ internal fun LocalQueryDialog(generation: Long, onClose: () -> Unit) {
         scope.launch {
             try { done(withContext(Dispatchers.IO) { action() }) }
             catch (e: CancellationException) { throw e }
-            catch (_: Exception) { problem = tr(S.local_query_save_failed) }
+            catch (e: Exception) { problem = saveProblem(e) }
             finally { editing = false }
         }
     }
     fun close() {
         if (launch != null) launch?.cancel?.set(true)
-        else if (privatePanel) privatePanel = false
+        else if (privatePanel && !startPrivate) privatePanel = false
         else if (!editing) onClose()
     }
     val item = items?.firstOrNull { it.id == selected }
     val cur = item?.current
+    val itemFacts = item?.let { facts[it.id] }
     Dialog(onDismissRequest = { close() }, properties = DialogProperties(
         usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn,
     )) {
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding()
             .navigationBarsPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(tr(S.local_query_title), Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                Text(tr(if (privatePanel) S.private_phone_title else S.local_query_title), Modifier.weight(1f),
+                    fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                 TextButton(onClick = { close() }, enabled = !editing) {
                     Text(tr(if (launch != null) S.automation_cancel else S.ask_activity_close))
                 }
@@ -428,7 +495,10 @@ internal fun LocalQueryDialog(generation: Long, onClose: () -> Unit) {
                     PrivateQueryPanel(generation, items.orEmpty())
                 } else if (item == null || cur == null) {
                     Text(tr(S.local_query_intro), fontSize = 14.sp)
-                    OutlinedButton(onClick = { privatePanel = true }) { Text(tr(S.private_phone_title)) }
+                    if (setAside > 0) Text(tr(S.local_query_set_aside, setAside), fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.error)
+                    if (items?.any { q -> q.current.outputs.any { it.numeric } } == true)
+                        OutlinedButton(onClick = { privatePanel = true }) { Text(tr(S.private_phone_title)) }
                     if (items?.isEmpty() == true) Text(tr(S.local_query_empty))
                     items?.forEach { q ->
                         OutlinedButton(onClick = { resetView(); selected = q.id; option = 0 }, modifier = Modifier.fillMaxWidth()) {
@@ -438,31 +508,37 @@ internal fun LocalQueryDialog(generation: Long, onClose: () -> Unit) {
                 } else {
                     TextButton(onClick = { resetView(); selected = null }, enabled = launch == null && !editing) { Text(tr(S.local_query_all)) }
                     Text(item.name, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                    Text(tr(S.local_query_version, cur.number) + " · " + item.pkg, fontSize = 13.sp)
+                    val appName = remember(item.pkg) { com.kilon.agentvscreen.core.VScreenOwnership.label(ctx, item.pkg) }
+                    Text(tr(S.local_query_version, cur.number) + " · " + appName, fontSize = 13.sp)
+                    if (itemFacts?.signerChanged == true) Text(tr(S.local_query_signer_changed), fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.error)
+                    else if (itemFacts?.appUpdated == true) Text(tr(S.local_query_app_updated), fontSize = 13.sp)
                     if (cur.taps.isEmpty()) Text(tr(S.local_query_current_page), fontSize = 13.sp)
                     cur.taps.forEachIndexed { i, step ->
                         Text(tr(S.local_query_step, i + 1, step.target) + " · " + step.marker, fontSize = 14.sp)
                     }
-                    if (launch == null && !editing) {
+                    if (launch == null && !editing && cur.outputs.size > 1) {
                         QueryChoice(tr(S.local_query_result_option), cur.outputs.map { it.label }, cur.outputs[option].label) { choice ->
                             option = cur.outputs.indexOfFirst { it.label == choice }
                             resetView()
                         }
                     }
-                    reading?.result?.let { value ->
+                    val outcome = outcomes[item.id]
+                    readings[item.id]?.let { value ->
                         Text(value.label + "  " + value.value, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                        val at = android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(value.checkedAt))
                         Text(tr(if (outcome is QueryRun.Read) S.local_query_checked else S.local_query_last_checked,
-                            at, tr(if (value.source == "ocr") S.local_query_source_ocr else S.local_query_source_tree)), fontSize = 13.sp)
+                            whenText(ctx, value.checkedAt),
+                            tr(if (value.source == "ocr") S.local_query_source_ocr else S.local_query_source_tree)), fontSize = 13.sp)
                     }
                     val active = launch
                     val fail = outcome as? QueryRun.Halt
                     if (active != null) Text(tr(S.local_query_running))
-                    if (fail != null) {
-                        Text(tr(S.local_query_halt, fail.code, fail.step?.plus(1)?.toString() ?: "—", fail.dispatched),
-                            color = MaterialTheme.colorScheme.error)
+                    if (fail != null && active == null) {
+                        Text(haltReason(fail.code), color = MaterialTheme.colorScheme.error)
+                        if (fail.step != null || fail.dispatched > 0)
+                            Text(tr(S.local_query_halt_at, (fail.step ?: (cur.taps.size - 1)) + 1, fail.dispatched), fontSize = 13.sp)
                         if (fail.dispatched > 0) Text(tr(S.local_query_unknown_effect), fontSize = 13.sp)
-                        if (fail.canRepair && fail.step != null && repair == null && !editing) {
+                        if (fail.canRepair && fail.step != null && repair == null && !editing && itemFacts?.signerChanged != true) {
                             OutlinedButton(onClick = {
                                 val n = fail.step
                                 val e = Control.epoch
@@ -484,35 +560,43 @@ internal fun LocalQueryDialog(generation: Long, onClose: () -> Unit) {
                         Button(enabled = valid && !editing, onClick = {
                             val step = revised ?: return@Button
                             update({ saveQueryRepair(ctx, fix.item, fix.step, step, generation, fix.epoch) }) {
-                                resetView(); load++; problem = tr(S.local_query_repaired, it.active)
+                                resetView(); outcomes.remove(item.id); load++; problem = tr(S.local_query_repaired, it.active)
                             }
                         }) { Text(tr(S.local_query_save_revision)) }
                         TextButton(enabled = !editing, onClick = { repair = null }) { Text(tr(S.automation_cancel)) }
                     }
                     if (active == null && repair == null && !editing) {
-                        if (armRun) Text(tr(S.local_query_run_consent, cur.taps.size), fontSize = 13.sp)
-                        Button(onClick = {
-                            if (armRun) {
-                                armRun = false; outcome = null; problem = null; launch = QueryLaunch(item, option, Control.epoch)
-                            } else { armRun = true; remove = false; restore = null }
-                        }, enabled = lifeReady.get()) {
-                            Text(tr(if (armRun) S.local_query_confirm_run else S.local_query_run))
-                        }
-                        if (item.revisions.size > 1) {
-                            QueryChoice(tr(S.local_query_restore), item.revisions.filter { it.number != item.active }.map { it.number.toString() },
-                                restore?.toString()) { restore = it.toInt(); armRun = false; remove = false }
-                            restore?.let { n ->
-                                val prior = item.revisions.single { it.number == n }
-                                prior.taps.forEachIndexed { i, step ->
-                                    Text(tr(S.local_query_step, i + 1, step.target) + " · " + step.marker, fontSize = 13.sp)
+                        if (itemFacts?.signerChanged != true) {
+                            if (armRun) Text(tr(S.local_query_run_consent, cur.taps.size), fontSize = 13.sp)
+                            Button(onClick = {
+                                if (armRun) {
+                                    armRun = false; problem = null; outcomes.remove(item.id)
+                                    launch = QueryLaunch(item, option, Control.epoch)
+                                } else { armRun = true; remove = false; restore = null }
+                            }, enabled = resumed) {
+                                Text(tr(if (armRun) S.local_query_confirm_run else S.local_query_run))
+                            }
+                            if (item.revisions.size > 1) {
+                                QueryChoice(tr(S.local_query_restore), item.revisions.filter { it.number != item.active }
+                                    .map { tr(S.local_query_version, it.number) }, restore?.let { tr(S.local_query_version, it) }) { label ->
+                                    restore = item.revisions.first { tr(S.local_query_version, it.number) == label }.number
+                                    armRun = false; remove = false
                                 }
-                                OutlinedButton(onClick = { update({ LocalQueries.activate(ctx, item, n) }) { resetView(); load++ } }) {
-                                    Text(tr(S.local_query_activate, n))
+                                restore?.let { n ->
+                                    val prior = item.revisions.single { it.number == n }
+                                    prior.taps.forEachIndexed { i, step ->
+                                        Text(tr(S.local_query_step, i + 1, step.target) + " · " + step.marker, fontSize = 13.sp)
+                                    }
+                                    OutlinedButton(onClick = { update({ LocalQueries.activate(ctx, item, n) }) { resetView(); outcomes.remove(item.id); load++ } }) {
+                                        Text(tr(S.local_query_activate, n))
+                                    }
                                 }
                             }
                         }
                         TextButton(onClick = {
-                            if (remove) update({ LocalQueries.delete(ctx, item) }) { resetView(); selected = null; load++ }
+                            if (remove) update({ LocalQueries.delete(ctx, item) }) {
+                                resetView(); outcomes.remove(item.id); readings.remove(item.id); selected = null; load++
+                            }
                             else { remove = true; armRun = false; restore = null }
                         }) { Text(tr(if (remove) S.asks_discard_for_sure else S.automation_delete)) }
                     }
@@ -532,7 +616,15 @@ private fun privateRunLabel(s: PrivateRunState): String = tr(when (s) {
     PrivateRunState.UNKNOWN -> S.private_state_unknown
 })
 
-/** A foreground, secure phone dialog. The network cannot activate any of its buttons or execute the query. */
+/** The number as people write it: no "1.0E7", no trailing ".0". */
+private fun plainNumber(n: Double): String =
+    runCatching { java.math.BigDecimal(n.toString()).stripTrailingZeros().toPlainString() }.getOrDefault(n.toString())
+
+/**
+ * A foreground, secure phone panel. The network cannot activate any of its buttons or execute the query.
+ * Exposing a query to a pairing widens what that pairing can ask for, so it takes the same fingerprint as any
+ * other wider grant (StrongConfirm, LEVEL_UP) and is written to the security log; revoking and sharing are logged.
+ */
 @Composable
 private fun PrivateQueryPanel(generation: Long, items: List<LocalQuery>) {
     val ctx = LocalContext.current
@@ -547,6 +639,9 @@ private fun PrivateQueryPanel(generation: Long, items: List<LocalQuery>) {
     val tokens by Tokens.list.collectAsState()
     val publicEnabled by PublicAccess.enabledFlow.collectAsState()
     val peers = tokens.filter { it.privateQueriesOnly && !it.revoked && !it.expired }
+    val broker by produceState<com.kilon.agentvscreen.api.PrivateQueryBroker?>(null, actx) {
+        value = withContext(Dispatchers.IO) { runCatching { PrivateQueries.broker(actx) }.getOrNull() }
+    }
     var state by remember { mutableStateOf<PrivatePhoneState?>(null) }
     var choice by remember { mutableStateOf<String?>(null) }
     var output by remember { mutableStateOf<Int?>(null) }
@@ -572,34 +667,35 @@ private fun PrivateQueryPanel(generation: Long, items: List<LocalQuery>) {
             resumed.set(life.currentState.isAtLeast(Lifecycle.State.RESUMED) && event != Lifecycle.Event.ON_PAUSE)
         }
         view.viewTreeObserver.addOnWindowFocusChangeListener(focusListen)
-        val before = view.filterTouchesWhenObscured
-        view.filterTouchesWhenObscured = true
-        val dialog = (view.parent as? DialogWindowProvider)?.window
-        if (Build.VERSION.SDK_INT >= 31) dialog?.setHideOverlayWindows(true)
         life.addObserver(lifeListen)
         onDispose {
             focused.set(false); resumed.set(false); primary.set(false)
-            view.filterTouchesWhenObscured = before
-            if (Build.VERSION.SDK_INT >= 31) dialog?.setHideOverlayWindows(false)
             view.viewTreeObserver.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(focusListen)
             life.removeObserver(lifeListen)
         }
     }
     suspend fun refresh() {
-        try { state = withContext(Dispatchers.IO) { PrivateQueries.broker(actx).phone() } }
+        val b = broker ?: return
+        try { state = withContext(Dispatchers.IO) { b.phone() } }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { state = null; error = true }
     }
-    LaunchedEffect(Unit) {
-        while (true) { refresh(); delay(800L) }
+    // #107: redraw when the broker changes, plus once when the nearest grant, request or preview runs out.
+    ObserveUiUpdates(broker, enabled = broker != null, fallbackMs = null, sources = listOfNotNull(broker?.revision)) { refresh() }
+    LaunchedEffect(broker, state) {
+        val b = broker ?: return@LaunchedEffect
+        val wait = withContext(Dispatchers.IO) { b.nextDeadlineMs() } ?: return@LaunchedEffect
+        delay(wait + 50L)
+        refresh()
     }
-    fun mutate(op: () -> Boolean) {
+    fun mutate(op: (com.kilon.agentvscreen.api.PrivateQueryBroker) -> Boolean) {
+        val b = broker ?: return
         if (!foreground() || busy) return
         busy = true
         error = false
         scope.launch {
             try {
-                if (!withContext(Dispatchers.IO) { foreground() && op() }) error = true
+                if (!withContext(Dispatchers.IO) { foreground() && op(b) }) error = true
                 refresh()
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { error = true }
@@ -607,6 +703,7 @@ private fun PrivateQueryPanel(generation: Long, items: List<LocalQuery>) {
         }
     }
     fun execute(id: String) {
+        val b = broker ?: return
         if (!ready() || busy) return
         busy = true
         error = false
@@ -614,34 +711,32 @@ private fun PrivateQueryPanel(generation: Long, items: List<LocalQuery>) {
         val stop = AtomicBoolean()
         cancel = stop
         scope.launch {
-            val job = currentCoroutineContext()[Job]
-            val broker = PrivateQueries.broker(actx)
             try {
-                val result = withContext(Dispatchers.IO) {
+                // Once begun, the run finishes or is denied in the journal whatever happens to this page.
+                val result = withContext(NonCancellable + Dispatchers.IO) {
                     if (!ready() || ep != Control.epoch || stop.get()) return@withContext false
-                    val plan = broker.begin(id) ?: return@withContext false
-                    val outcome = runLocalQuery(actx, plan.item, plan.output, generation, ep) {
-                        !foreground() || job?.isActive == false || stop.get() || !broker.canProceed(id)
+                    val plan = b.begin(id) ?: return@withContext false
+                    try {
+                        val outcome = runLocalQuery(actx, plan.item, plan.output, generation, ep) {
+                            !foreground() || stop.get() || !b.canProceed(id)
+                        }
+                        if (foreground() && !stop.get()) b.finish(id, outcome) else b.deny(id)
+                    } catch (e: Exception) {
+                        runCatching { b.deny(id) }
+                        throw e
                     }
-                    if (foreground() && job?.isActive != false && !stop.get()) broker.finish(id, outcome)
-                    else broker.deny(id)
                     true
                 }
                 if (!result) error = true
                 refresh()
-            } catch (e: CancellationException) {
-                withContext(NonCancellable + Dispatchers.IO) { runCatching { broker.deny(id) } }
-                throw e
-            } catch (_: Exception) {
-                withContext(Dispatchers.IO) { runCatching { broker.deny(id) } }
-                error = true
-            } finally {
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = true }
+            finally {
                 cancel = null
                 busy = false
             }
         }
     }
-    Text(tr(S.private_phone_title), fontSize = 20.sp)
     Text(tr(S.private_phone_intro), fontSize = 13.sp)
     if (error) Text(tr(S.private_phone_unavailable), color = MaterialTheme.colorScheme.error)
     if (!publicEnabled) Text(tr(S.private_phone_public_off), fontSize = 13.sp)
@@ -651,20 +746,26 @@ private fun PrivateQueryPanel(generation: Long, items: List<LocalQuery>) {
         TextButton(onClick = { cancel?.set(true) }) { Text(tr(S.automation_cancel)) }
     }
 
+    // Names only. Two queries with the same name (in different apps) get the app's name after them.
     val eligible = items.filter { item -> item.current.outputs.any { it.numeric } }
+    val dupes = eligible.groupBy { it.name }.filterValues { it.size > 1 }.keys
+    fun queryName(q: LocalQuery) = if (q.name in dupes) q.name + " · " + com.kilon.agentvscreen.core.VScreenOwnership.label(ctx, q.pkg) else q.name
+    fun peerName(id: String) = peers.firstOrNull { it.id == id }?.name ?: tr(S.settings_unknown)
     val item = eligible.firstOrNull { it.id == choice }
     val peer = peers.firstOrNull { it.id == peerId }
     val approvedOutput = item?.current?.outputs?.getOrNull(output ?: -1)?.takeIf { it.numeric }
     if (publicEnabled && peers.isNotEmpty() && !busy) {
         if (eligible.isEmpty()) Text(tr(S.private_phone_numeric_only), fontSize = 13.sp)
-        val names = eligible.associateBy { it.name + " · " + it.id.takeLast(5) }
-        if (names.isNotEmpty()) QueryChoice(tr(S.local_query_title), names.keys.toList(), names.entries.firstOrNull { it.value.id == choice }?.key) {
+        val names = eligible.associateBy { queryName(it) }
+        if (names.isNotEmpty()) QueryChoice(tr(S.local_query_title), names.keys.toList(), item?.let { queryName(it) }) {
             choice = names.getValue(it).id; output = null
         }
         if (item != null) {
             QueryChoice(tr(S.local_query_result_option), item.current.outputs.filter { it.numeric }.map { it.label },
                 approvedOutput?.label) { label -> output = item.current.outputs.indexOfFirst { it.label == label } }
-            val paired = peers.associateBy { it.name + " · " + it.id }
+            val paired = peers.groupBy { it.name }.flatMap { (name, same) ->
+                if (same.size == 1) listOf(name to same[0]) else same.mapIndexed { i, t -> "$name (${i + 1})" to t }
+            }.toMap()
             QueryChoice(tr(S.private_phone_pairing), paired.keys.toList(), paired.entries.firstOrNull { it.value.id == peerId }?.key) {
                 peerId = paired.getValue(it).id
             }
@@ -673,10 +774,21 @@ private fun PrivateQueryPanel(generation: Long, items: List<LocalQuery>) {
                     fontSize = 13.sp)
                 Button(onClick = {
                     val option = output ?: return@Button
-                    mutate {
-                        val caller = PublicOAuth.privatePeer(peer.id) ?: return@mutate false
-                        ready() && PrivateQueries.broker(actx).allow(caller, item, option) != null
-                    }
+                    val b = broker ?: return@Button
+                    if (!ready()) { error = true; return@Button }
+                    val what = tr(S.private_phone_grant_what, item.name, approvedOutput.label)
+                    val req = com.kilon.agentvscreen.host.StrongConfirm.createUiMultiRiskRequest(actx,
+                        listOf(com.kilon.agentvscreen.host.Risk.LEVEL_UP), peer, what,
+                        tr(S.private_phone_grant_report, item.name, approvedOutput.label, approvedOutput.unit.ifEmpty { "—" }, peer.name),
+                        allowHold = false,
+                        onApprove = {
+                            Thread({
+                                val caller = PublicOAuth.privatePeer(peer.id)
+                                val granted = caller != null && runCatching { b.allow(caller, item, option) }.getOrNull() != null
+                                if (granted) com.kilon.agentvscreen.host.Audit.security("private_query_allow", "${peer.name} ${item.name}")
+                            }, "vscreen-private-allow").apply { isDaemon = true }.start()
+                        })
+                    StrongConfirmActivity.open(actx, req.id)
                 }) { Text(tr(S.private_phone_grant)) }
             }
         }
@@ -684,26 +796,27 @@ private fun PrivateQueryPanel(generation: Long, items: List<LocalQuery>) {
 
     state?.endpoints?.forEach { endpoint ->
         val q = items.firstOrNull { it.id == endpoint.query }
-        val p = peers.firstOrNull { it.id == endpoint.peer.token }
         val field = q?.current?.outputs?.getOrNull(endpoint.output)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text((q?.name ?: endpoint.query.takeLast(5)) + " · " + (field?.label ?: "—") + " · " +
-                (p?.name ?: endpoint.peer.token), Modifier.weight(1f), fontSize = 13.sp)
-            TextButton(enabled = !busy, onClick = { mutate { PrivateQueries.broker(actx).revoke(endpoint.id); true } }) {
-                Text(tr(S.connect_revoke))
-            }
+        val who = peerName(endpoint.peer.token)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(listOf(q?.let { queryName(it) } ?: tr(S.settings_unknown), field?.label ?: "—", who).joinToString(" · "),
+                Modifier.weight(1f), fontSize = 13.sp)
+            TextButton(enabled = !busy, onClick = {
+                mutate { b -> b.revoke(endpoint.id); com.kilon.agentvscreen.host.Audit.security("private_query_revoke", "$who ${q?.name ?: ""}"); true }
+            }) { Text(tr(S.connect_revoke)) }
         }
     }
     state?.pending?.forEach { waiting ->
         val record = waiting.record
         val label = waiting.item.current.outputs[waiting.output].label
-        val p = peers.firstOrNull { it.id == record.peer }?.name ?: record.peer
+        val who = peerName(record.peer)
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(tr(S.private_phone_requested, p, waiting.item.name, label), fontSize = 15.sp)
-            Text(record.id.takeLast(8) + " · " + privateRunLabel(record.state), fontSize = 12.sp)
+            Text(tr(S.private_phone_requested, who, queryName(waiting.item), label), fontSize = 15.sp)
+            Text(whenText(ctx, record.createdAt) + " · " + privateRunLabel(record.state), fontSize = 12.sp)
             if (record.state == PrivateRunState.QUEUED && !busy) {
                 if (runId == record.id) {
-                    Text(waiting.item.pkg + " · " + tr(S.local_query_version, waiting.item.active), fontSize = 13.sp)
+                    Text(com.kilon.agentvscreen.core.VScreenOwnership.label(ctx, waiting.item.pkg) + " · " +
+                        tr(S.local_query_version, waiting.item.active), fontSize = 13.sp)
                     waiting.item.current.taps.forEachIndexed { i, step ->
                         Text(tr(S.local_query_step, i + 1, step.target) + " · " + step.marker, fontSize = 13.sp)
                     }
@@ -713,12 +826,16 @@ private fun PrivateQueryPanel(generation: Long, items: List<LocalQuery>) {
             }
             val value = waiting.preview
             if (value != null && !busy) {
-                Text(tr(S.private_phone_verify, value.number.toString(), value.unit), fontSize = 15.sp)
-                Button(onClick = { mutate { PrivateQueries.broker(actx).publish(record.id, value) } }) {
-                    Text(tr(S.private_phone_share))
-                }
+                Text(tr(S.private_phone_verify, plainNumber(value.number), value.unit), fontSize = 15.sp)
+                Button(onClick = {
+                    mutate { b ->
+                        b.publish(record.id, value).also {
+                            if (it) com.kilon.agentvscreen.host.Audit.security("private_query_share", "$who ${waiting.item.name}")
+                        }
+                    }
+                }) { Text(tr(S.private_phone_share)) }
             }
-            if (!busy) TextButton(onClick = { runId = null; mutate { PrivateQueries.broker(actx).deny(record.id); true } }) {
+            if (!busy) TextButton(onClick = { runId = null; mutate { b -> b.deny(record.id); true } }) {
                 Text(tr(S.ask_activity_deny))
             }
         }
@@ -727,9 +844,9 @@ private fun PrivateQueryPanel(generation: Long, items: List<LocalQuery>) {
     if (showHistory) {
         Text(tr(S.private_phone_history_note), fontSize = 13.sp)
         state?.records?.forEach { record ->
-            val name = items.firstOrNull { it.id == record.query }?.name ?: record.query.takeLast(5)
-            val date = android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(record.updatedAt))
-            Text(date + " · " + name + " · " + record.id.takeLast(8) + " · " + privateRunLabel(record.state), fontSize = 13.sp)
+            val name = items.firstOrNull { it.id == record.query }?.let { queryName(it) } ?: tr(S.private_phone_deleted_query)
+            Text(whenText(ctx, record.updatedAt) + " · " + name + " · " + peerName(record.peer) + " · " + privateRunLabel(record.state),
+                fontSize = 13.sp)
         }
     }
 }

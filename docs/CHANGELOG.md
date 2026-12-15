@@ -2,22 +2,14 @@
 
 Full release history follows newest first. See also [GitHub Releases](https://github.com/kilolonion/agent-vscreen/releases) and [中文版本记录](CHANGELOG.zh-CN.md).
 
-## 2.1.0-alpha3 (versionCode 98)
+## 2.1.0-beta1 (versionCode 110)
 
-- **Private queries only pairing.** A paired client may request an explicitly exposed numeric query, but cannot view the screen, run general commands or use the existing task API. The phone separately confirms each run and each value.
-- **Task history records states, not answers.** It distinguishes not run, attempted, checked and unknown. Revocation, expiry, revision changes and interruption never trigger an automatic rerun.
-- [Private query usage and boundaries](PRIVATE-QUERIES.md). No widgets, subscriptions or cross-app execution.
+First 2.1.0 beta. It combines the work tried in three unpublished alphas (codes 96–98) and the fixes from their review.
 
-## 2.1.0-alpha2 (versionCode 97)
-
-- **Teach an on-device query.** Review a short route of text buttons within one app, select its result and optionally keep other rows on the same page. Review and refresh it from your own secondary screen.
-- **Repair one step, not the whole lesson.** A missing or ambiguous button stops navigation. Re-select the page marker and button in a new revision without discarding the old route or automatically resuming.
-- **No new remote permissions.** Queries stay in the app and outside shared lessons, agent tool directories, widgets and subscriptions. Existing lessons and Alpha 1's temporary field reads still work as before.
-
-## 2.1.0-alpha1 (versionCode 96)
-
-- **Select and recheck a result.** On a frozen background screen, choose a value, its row label and a page marker. Preview locally or approve an `ask --field` request. Use `look --field <id>` in the same session on the same screen for ten minutes. Missing and ambiguous matches stop the read.
-- **Update order.** Within one version, compare alpha, beta, rc and stable in order before comparing sequence numbers.
+- **Select and read a result again.** `ask --field` lets the user select a value, its row label and a page marker on a still picture of the background screen; nothing is sent until they confirm. `look --field <id>` reads it again in the same session and background screen for 10 minutes. Missing or duplicate matches stop the read instead of guessing.
+- **Save a routine as a query.** After taking over the background screen, record up to four text-button taps, pick each page's title and the final result, and save it as a query. Refresh it by hand from the full-screen page; it never runs in the background or on a schedule and is never sent to an agent. A changed page stops the run at that step, which can be repaired on its own; earlier revisions stay available.
+- **Private queries only pairing.** A public MCP client can be paired with no screen viewing and no other actions. The user exposes one numeric query (fingerprint required), sees each request in the home page's waiting list and as a notification, and approves each run and each share on the phone. See [private queries](PRIVATE-QUERIES.md).
+- **Update order.** The beta channel offers only beta and rc builds. Within one version, alpha < beta < rc < stable, so 2.0.x installs see 2.1.0-beta1 as newer.
 
 ## 2.0.4 (versionCode 95)
 

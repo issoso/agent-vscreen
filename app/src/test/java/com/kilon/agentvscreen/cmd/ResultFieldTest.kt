@@ -32,6 +32,9 @@ class ResultFieldTest {
     private val original = FieldPage(activity, listOf(value, label, page), 9, 13000)
     private val selected = original.select(value, label, page)
 
+    /** The words the picture shows at each cell, as text recognition would read them. */
+    private fun drawn(vararg cells: El) = cells.map { VScreenOcr.Item(it.text, Rect(it.box), emptyList()) }
+
     private fun refuses(code: String, block: () -> Any?) {
         val e = assertThrows(ActionError::class.java) { block() }
         assertEquals(code, e.code)
@@ -79,13 +82,16 @@ class ResultFieldTest {
 
     @Test fun rowWrapperCannotConsumeNewOcrDigitsAndInputMasksApplyBeforeMerging() {
         val row = El(5, "", Rect(0, 210, 400, 300), true, clickable = true, kind = ElKind.NO_TEXT)
-        val drawn = VScreenOcr.Item("18 seats", Rect(value.box), emptyList())
-        val merged = fieldElements(800, listOf(page, row, label, value), listOf(drawn))
+        val fresh = VScreenOcr.Item("18 seats", Rect(value.box), emptyList())
+        val merged = fieldElements(800, listOf(page, row, label), drawn(page, label) + fresh)
         val current = FieldPage(activity, merged, 22, 14000).resolve(selected.rule)
         assertEquals("18 seats", current.value.text)
         assertFalse(current.value.fromA11y)
-        val masked = fieldElements(800, listOf(row, value.copy(password = true)), listOf(drawn))
-        assertFalse(masked.any { it.text == drawn.text })
+        // A tree value that lags behind the picture is not trusted, and neither is the picture there.
+        val lagging = fieldElements(800, listOf(page, row, label, value), drawn(page, label) + fresh)
+        refuses("NOT_FOUND") { FieldPage(activity, lagging, 23, 14000).resolve(selected.rule) }
+        val masked = fieldElements(800, listOf(row, value.copy(password = true)), listOf(fresh))
+        assertFalse(masked.any { it.text == fresh.text })
     }
 
     @Test fun rejectsCredentialsAndOcrInsideAnInputAndPictureReferences() {
@@ -177,28 +183,34 @@ class ResultFieldTest {
         refuses("INVALID_ARGS") { handler.askCmd("reader", VScreenOptions.args("ask", listOf("Question", "--point", "--field"))) }
     }
 
-    @Test fun visibleUnitOrSignChangesWinOverALaggingNumberEvenWhenDigitsAreUnchanged() {
+    @Test fun aLaggingTreeNumberNeverHidesAVisibleUnitOrSignChange() {
         val amount = value.copy(text = "8")
         val initial = FieldPage(activity, listOf(page, label, amount), 9, 13000).select(amount, label, page)
-        fun observe(newValue: String): FieldPage {
-            val words = listOf(VScreenOcr.Item(newValue, Rect(value.box), emptyList()))
-            return FieldPage(activity, fieldElements(800, listOf(page, label, amount), words), 10, 14000)
+        fun observe(tree: String, visible: String): FieldPage {
+            val words = drawn(page, label) + VScreenOcr.Item(visible, Rect(value.box), emptyList())
+            return FieldPage(activity, fieldElements(800, listOf(page, label, amount.copy(text = tree)), words), 10, 14000)
         }
-        refuses("STALE_ELEMENT") { observe("8个").resolve(initial.rule) }
-        val changed = observe("-8").resolve(initial.rule).result("id")
-        assertEquals("ocr", changed.getString("source"))
+        refuses("NOT_FOUND") { observe("8", "8个").resolve(initial.rule) }
+        refuses("NOT_FOUND") { observe("8", "-8").resolve(initial.rule) }
+        refuses("STALE_ELEMENT") { observe("8个", "8个").resolve(initial.rule) }
+        val changed = observe("-8", "-8").resolve(initial.rule).result("id")
+        assertEquals("accessibility", changed.getString("source"))
         assertEquals(-8.0, changed.getDouble("number"), 0.0)
     }
 
     @Test fun aChangedPageOrLabelCannotBeResurrectedByTheAccessibilityTree() {
         fun observe(node: El, visible: String) = FieldPage(activity, fieldElements(800, listOf(page, label, value),
-            listOf(VScreenOcr.Item(visible, Rect(node.box), emptyList()))), 13, 14500)
+            drawn(*listOf(page, label, value).filter { it !== node }.toTypedArray()) +
+                VScreenOcr.Item(visible, Rect(node.box), emptyList())), 13, 14500)
         refuses("NOT_FOUND") { observe(page, "East 4F").resolve(selected.rule) }
         refuses("NOT_FOUND") { observe(label, "Windows").resolve(selected.rule) }
         val state = value.copy(text = "Open")
         val textRule = FieldPage(activity, listOf(page, label, state), 9, 13000).select(state, label, page).rule
-        val update = FieldPage(activity, fieldElements(800, listOf(page, label, state),
-            listOf(VScreenOcr.Item("Closed", Rect(state.box), emptyList()))), 14, 15000)
+        val lagging = FieldPage(activity, fieldElements(800, listOf(page, label, state),
+            drawn(page, label) + VScreenOcr.Item("Closed", Rect(state.box), emptyList())), 14, 15000)
+        refuses("NOT_FOUND") { lagging.resolve(textRule) }
+        val closed = state.copy(text = "Closed")
+        val update = FieldPage(activity, fieldElements(800, listOf(page, label, closed), drawn(page, label, closed)), 15, 15500)
         assertEquals("Closed", update.resolve(textRule).value.text)
     }
 
@@ -306,10 +318,16 @@ class ResultFieldTest {
         a.recycle()
     }
 
-    @Test fun structuredFieldOptionsCannotDisappearIntoAnOrdinaryPictureRequest() {
+    @Test fun malformedFieldOptionsCannotDisappearIntoAnOrdinaryPictureRequest() {
         val handler = VScreenOffloadHandler(RuntimeEnvironment.getApplication())
         val fake = Call("reader", "fixture")
-        for (bad in listOf("", " ", "null", JSONObject.NULL, 42, true, org.json.JSONArray(),
+        // What MCP clients send for an option they leave unset is no option at all.
+        for (unset in listOf("", " ", "null", "false", JSONObject.NULL, false)) {
+            val opt = JSONObject().put("field", unset)
+            assertEquals(listOf("look"), CommandSpec.argvOf(CommandSpec.of("look")!!, null, opt))
+            assertEquals(listOf("ask", "Which?"), CommandSpec.argvOf(CommandSpec.of("ask")!!, "Which?", opt))
+        }
+        for (bad in listOf(42, true, org.json.JSONArray(),
             org.json.JSONArray().put("").put("f1"), JSONObject().put("id", "f1"))) {
             val opt = JSONObject().put("field", bad)
             val argv = CommandSpec.argvOf(CommandSpec.of("look")!!, null, opt)
@@ -323,7 +341,7 @@ class ResultFieldTest {
         assertEquals("f1-example", fieldKey(VScreenOptions.args("look", look.drop(1))))
         val ask = CommandSpec.of("ask")!!
         assertEquals(listOf("ask", "Which?", "--field"), CommandSpec.argvOf(ask, "Which?", JSONObject().put("field", true)))
-        for (bad in listOf(JSONObject.NULL, "f1", 123, org.json.JSONArray())) {
+        for (bad in listOf("f1", 123, org.json.JSONArray())) {
             val argv = CommandSpec.argvOf(ask, "Which?", JSONObject().put("field", bad))
             refuses("INVALID_ARGS") { handler.checkOptions("ask", argv.drop(1)) }
         }
@@ -337,11 +355,14 @@ class ResultFieldTest {
         com.kilon.agentvscreen.host.ThermalGuard.init(ctx)
         val (fixture, bearer) = Tokens.create("field-transport-fixture", "operate")
         val server = ApiServer(ctx)
-        val id = "f123-transport"
+        // Only an answer that issued a ticket carries an id; the ticket is what look --field reads again.
+        val ticket = FieldTicket(123, "reader", fixture.id, "reader", 10L, selected.rule)
+        val id = ticket.id
         val approved = UserAsk.Ask(123, UserAsk.Kind.FIELD, "fixture", fixture.id, "reader",
             "reader", "Which?", "", 10L, false).apply {
             reply = JSONObject().put("field", selected.result(id))
             answer = true
+            fieldTicket = ticket
         }
         // A previously approved result replaces only the phone interaction. Keep the actual route,
         // structured option parser, delayed-answer formatter and both wire projections in this test.

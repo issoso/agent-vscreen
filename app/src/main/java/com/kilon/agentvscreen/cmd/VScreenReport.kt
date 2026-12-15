@@ -58,7 +58,9 @@ internal data class El(val n: Int, val text: String, val box: Rect, val fromA11y
                        /** 2.0.0-beta8 (L.3): non-clickable text inside a Toolbar/ActionBar container, preferred for page titles. */
                        val toolbarTitle: Boolean = false,
                        /** 2.0.0-beta16 (Item 5): bounds of plain child accessibility text nodes absorbed into this container. */
-                       val textBoxes: List<Rect> = emptyList()) {
+                       val textBoxes: List<Rect> = emptyList(),
+                       /** 2.1.0-beta1: the app that owns the node (result fields only; null elsewhere). */
+                       val pkg: String? = null) {
     val placeholder: Boolean get() = kind != ElKind.TEXT
     /** Nothing can be done with it: plain words. */
     val plain: Boolean get() = !clickable && !editable && !scrollable && checked == null && !password
@@ -214,10 +216,13 @@ internal fun a11yRaw(d: VScreenDisplay, keepCells: Boolean = false): List<El> {
     fun walk(node: com.kilon.agentvscreen.core.A11yTree.Node, inToolbar: Boolean = false) {
         if (!keepCells && raw.size > 400) return
         val n = node.info
-        // A partial walk may have skipped a second matching label or an input mask.
-        if (keepCells && n.childCount != node.children.size)
-            throw BackgroundOperation.ActionError("NO_FRAME", tr(S.field_unavailable))
         val visible = node.visible
+        // A partial walk (a WebView still building its tree) may have skipped a second matching label or
+        // an input mask: nothing inside it is read, the rest of the page still is.
+        if (keepCells && n.childCount != node.children.size) {
+            if (visible) raw += El(0, "", d.toFrame(node.box), true, password = true, kind = ElKind.NO_TEXT)
+            return
+        }
         val text = if (visible) node.words?.takeIf { !isJunkLabel(it) } else null
         val actionable = n.isClickable || n.isEditable || n.isCheckable || n.isScrollable
         // 1.4.0-beta13 (test L18a): the system gives bounds in INPUT space; everything we read, show and tap is in the
@@ -241,17 +246,19 @@ internal fun a11yRaw(d: VScreenDisplay, keepCells: Boolean = false): List<El> {
                 return
             }
         }
+        val pkg = if (keepCells) n.packageName?.toString() else null
         if (!inside || !(text != null || (actionable && !big) || n.isEditable)) return
         var words: Pair<ElKind, String>? = text?.let { tidy(it) }
         var absorbedInner = false
         var absorbedBoxes: List<Rect> = emptyList()
-        if (!keepCells && words == null && !n.isEditable && (n.isClickable || n.isCheckable)) {
+        if (words == null && !n.isEditable && (n.isClickable || n.isCheckable)) {
             // Plain words drawn inside this tappable node (not inside a tappable child of it).
             val inner = (start until raw.size).filter { i -> raw[i].let { it.plain && !it.placeholder && b.contains(it.box.centerX(), it.box.centerY()) } }
             if (inner.isNotEmpty()) {
-                words = ElKind.TEXT to inner.map { raw[it].text }.distinct().joinToString(" · ").let { if (it.length > 60) it.take(58) + "…" else it }
+                words = ElKind.TEXT to containerWords(inner.map { raw[it].text })
                 absorbedBoxes = inner.map { Rect(raw[it].box) }
-                inner.asReversed().forEach { raw.removeAt(it) }
+                // Result fields keep the inner words as their own cells: the container is only a route target.
+                if (!keepCells) inner.asReversed().forEach { raw.removeAt(it) }
                 absorbedInner = true
             }
         }
@@ -270,7 +277,7 @@ internal fun a11yRaw(d: VScreenDisplay, keepCells: Boolean = false): List<El> {
             iconButton = node.isIconButton && !absorbedInner,
             heading = node.heading,
             toolbarTitle = inToolbar && !n.isClickable && node.hasText,
-            textBoxes = absorbedBoxes))
+            textBoxes = absorbedBoxes, pkg = pkg))
     }
     com.kilon.agentvscreen.core.A11yTree.snapshot(d.displayId).roots.forEach { walk(it, false) }
     // A nearby text node is not proof that a duplicated field or exclusion mask is redundant.
@@ -280,6 +287,9 @@ internal fun a11yRaw(d: VScreenDisplay, keepCells: Boolean = false): List<El> {
     for (r in raw) if (out.none { it.key == r.key && Math.abs(it.box.centerX() - r.box.centerX()) <= 20 && Math.abs(it.box.centerY() - r.box.centerY()) <= 20 }) out += r
     return out
 }
+/** The name a tappable container takes from the plain words inside it, the same in reports, lessons and routes. */
+internal fun containerWords(texts: List<String>): String =
+    texts.distinct().joinToString(" · ").let { if (it.length > 60) it.take(58) + "…" else it }
 /** Internal names that are not words on the screen: hex hashes, code identifiers (virtualNode). */
 private val HEXISH = Regex("^[0-9a-fA-F]{5,}$")
 private val CODE_ID = Regex("^[a-z]{3,}[A-Z][a-z]+[A-Za-z0-9]*$")
@@ -555,7 +565,7 @@ internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 1
             com.kilon.agentvscreen.core.VScreenAwake.stateOf(d)?.let { it == android.view.Display.STATE_ON }, d.parked)
         val icons = iconsF?.let { f -> runCatching { f.get(3, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull() }
         val visible = items?.let { VScreenPerception.still(it, mask) }
-        val elements = if (fields) fieldElements(d.height, raw, visible) else mergeElements(d, raw, visible, icons)
+        val elements = if (fields) fieldElements(d.height, raw, visible, act?.substringBefore('/')) else mergeElements(d, raw, visible, icons)
         return Snap(fv?.first, fv?.second ?: -1L, items, elements, act, reused, mask,
             problem ?: VScreenOcr.downLine(null), fellBack, stale)
     }

@@ -121,6 +121,7 @@ internal object Codes {
         Code("METHOD", Next.FIX, "这个地址要用另一种 HTTP 方法。", "This address needs another HTTP method."),
         Code("NOT_ALLOWED", Next.USER, "其它设备访问没有打开或没有登录。", "Access from other devices is off or not signed in."),
         Code("NO_SHOT", Next.LOOK, "这张截图已经不在了（只留最近 300 张，副屏释放时清空）。重新看一眼。", "That screenshot is gone (only the last 300 are kept; they are cleared when the screen is released). Look again."),
+        Code("UNAVAILABLE", Next.USER, "私人查询：这项查询、请求或结果现在不可用（未开放、已过期、被拒绝或手机用户还没分享）。不要自动重跑，告诉用户。", "Private queries: the query, request or result is not available now (not exposed, expired, declined or not shared by the phone user yet). Do not rerun it automatically; tell the user."),
         Code("PEER_DENIED", Next.USER, "这台设备不在用户的允许名单里。", "This device is not on the user's allow list."),
         Code("REPLAYED", Next.FIX, "这个签名请求已经收到过一次。每个请求用新的 Nonce。", "This signed request was already received once. Use a fresh nonce for every request."),
         Code("BODY_TOO_LARGE", Next.FIX, "请求体太大（上限 1 MB）。", "The request body is too large (at most 1 MB)."),

@@ -59,10 +59,10 @@ class DocsSyncTest {
             }
         }
 
-        val zhVersion = "- 此处源码版本：$ver（versionCode $code） · [最新正式版 APK](https://github.com/kilolonion/agent-vscreen/releases/latest) · [全部版本 / 测试版](https://github.com/kilolonion/agent-vscreen/releases)"
-        val enVersion = "- Version in this source tree: $ver (versionCode $code) · [Latest stable APK](https://github.com/kilolonion/agent-vscreen/releases/latest) · [All releases / betas](https://github.com/kilolonion/agent-vscreen/releases)"
-        val jaVersion = "- このソースのバージョン：$ver（versionCode $code） · [最新の正式版 APK](https://github.com/kilolonion/agent-vscreen/releases/latest) · [すべてのリリース / ベータ版](https://github.com/kilolonion/agent-vscreen/releases)"
-        val apiVersion = "- 包名 `com.kilon.agentvscreen`，此处源码版本 $ver（versionCode $code）。单独构建不等于官方签名。覆盖升级须核对包名、签名和版本码；安装前可按 [README 的说明](README.zh-CN.md#验证下载的-apk)验证签名。"
+        val zhVersion = "- `main` 分支版本：$ver（versionCode $code） · [最新正式版 APK](https://github.com/kilolonion/agent-vscreen/releases/latest) · [全部版本 / 测试版](https://github.com/kilolonion/agent-vscreen/releases)"
+        val enVersion = "- Version on `main`: $ver (versionCode $code) · [Latest stable APK](https://github.com/kilolonion/agent-vscreen/releases/latest) · [All releases / betas](https://github.com/kilolonion/agent-vscreen/releases)"
+        val jaVersion = "- `main` ブランチのバージョン：$ver（versionCode $code） · [最新の正式版 APK](https://github.com/kilolonion/agent-vscreen/releases/latest) · [すべてのリリース / ベータ版](https://github.com/kilolonion/agent-vscreen/releases)"
+        val apiVersion = "- 包名 `com.kilon.agentvscreen`，`main` 分支版本 $ver（versionCode $code）。官方测试版与正式版同签名可覆盖安装；安装前可按 [README 的说明](README.zh-CN.md#验证下载的-apk)验证签名。"
 
         sync(File(root, "README.zh-CN.md"), "<!-- version:start -->", "<!-- version:end -->", zhVersion)
         sync(File(root, "README.md"), "<!-- version:start -->", "<!-- version:end -->", enVersion)

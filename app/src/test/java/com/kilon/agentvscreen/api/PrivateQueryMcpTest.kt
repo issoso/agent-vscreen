@@ -291,7 +291,8 @@ class PrivateQueryMcpTest {
         assertTrue(call(rotated, "vscreen_look").has("error"))
         PublicAccess.disable(ctx, "test")
         PublicAccess.enable(ctx)
-        assertEquals("UNAVAILABLE", check(rotated, r).getString("code"))
+        // The grant is gone; the request's last state is still this pairing's answer.
+        assertEquals("not_run", check(rotated, r).getString("state"))
         assertEquals(0, data(call(rotated, PrivateQueryMcp.LIST)).getJSONArray("queries").length())
         assertEquals(PrivateRunState.NOT_RUN, PrivateQueries.broker(ctx).phone().records.single().state)
     }

@@ -473,7 +473,13 @@ private fun NeedsGroup() {
     var tick by remember { mutableIntStateOf(0) }
     ObserveUiUpdates(enabled = refused.isNotEmpty(), fallbackMs = 5_000L) { tick++ }
     val queue = remember(refused, s.ownerSessionId, tick) { com.kilon.agentvscreen.host.Needs.waitingNow(owner = s.ownerSessionId) }
-    val n = strongPending.size + asks.size + (if (review != null) 1 else 0) + given.size + queue.size
+    // 2.1.0-beta1: private query requests wait here too; they are reviewed in the on-device queries on the user's screen.
+    val privateBroker by com.kilon.agentvscreen.api.PrivateQueries.current.collectAsState()
+    var privateWaiting by remember { mutableIntStateOf(0) }
+    ObserveUiUpdates(privateBroker, enabled = privateBroker != null, sources = listOfNotNull(privateBroker?.revision)) {
+        privateWaiting = withContext(Dispatchers.IO) { privateBroker?.waiting() ?: 0 }
+    }
+    val n = strongPending.size + asks.size + (if (review != null) 1 else 0) + given.size + queue.size + (if (privateWaiting > 0) 1 else 0)
     AnimatedVisibility(n > 0, enter = slideInVertically(tween(380)) { -it / 3 } + fadeIn(tween(300)) + expandVertically(tween(380)),
         exit = fadeOut(tween(220)) + shrinkVertically(tween(320))) {
         Column {
@@ -510,6 +516,15 @@ private fun NeedsGroup() {
                     tr(S.overview_open)) {
                     ctx.packageManager.getLaunchIntentForPackage(g.pkg)?.let { MainDisplay.start(ctx, it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }
+            }
+            if (privateWaiting > 0) {
+                val manual = s.displayId != null && com.kilon.agentvscreen.core.ManualScreen.isManual(s.ownerSessionId)
+                NeedCard(tr(S.private_query_need_title, privateWaiting), tr(S.private_query_where),
+                    if (manual) tr(S.overview_review) else null, {
+                        MainDisplay.start(ctx, android.content.Intent(ctx, FullscreenActivity::class.java)
+                            .putExtra(FullscreenActivity.EXTRA_PRIVATE_QUERIES, true)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                    })
             }
             queue.forEach { w ->
                 val who = com.kilon.agentvscreen.api.Agents.nameOfSession(w.session)

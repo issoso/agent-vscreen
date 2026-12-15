@@ -55,18 +55,20 @@ class LocalQueryTest {
         override fun sample(): FieldPage {
             samples++
             if (samples in unstableSamples) throw ActionError("STALE_ELEMENT", "")
-            return pages.removeFirst()
+            // The last page stays on screen, as a real page does while nothing taps it.
+            return if (pages.size > 1) pages.removeFirst() else pages.first()
         }
         override fun authorizeTap(step: QueryTap, hit: El) {
             assertEquals(step.target, hit.text)
             authCode?.let { throw ActionError(it, "") }
         }
-        override fun tap(hit: El) {
+        override fun tap(hit: El, dispatched: () -> Unit) {
             attempted += hit.text
+            dispatched()
             inputError?.let { throw ActionError(it, "") }
         }
         override fun verifyRead(match: FieldMatch) { readError?.let { throw ActionError(it, "") } }
-        override fun settledWait() { waits++ }
+        override fun settledWait(look: Int) { waits++ }
     }
 
     @Test fun typedRouteReadsOnlyTheChosenResultFromFreshFinalPage() {
@@ -96,9 +98,10 @@ class LocalQueryTest {
 
     @Test fun wrongStartStopsBeforeAnyTapAndNeverNavigatesToTheStartItself() {
         val port = FixturePort(listOf(second()))
-        assertEquals(QueryRun.Halt("NOT_FOUND", 0, 0, true), LocalQueryEngine.run(rev, 0, port))
-        assertEquals(1, port.samples)
-        assertEquals(0, port.waits)
+        // Not on the start page: nothing to repair here, the user goes back to the start.
+        assertEquals(QueryRun.Halt("NOT_AT_START", null, 0, false), LocalQueryEngine.run(rev, 0, port))
+        assertEquals(LocalQueryEngine.LOOKS, port.samples)
+        assertEquals(LocalQueryEngine.LOOKS - 1, port.waits)
         assertTrue(port.attempted.isEmpty())
     }
 
@@ -131,20 +134,22 @@ class LocalQueryTest {
         assertEquals(listOf(a.target, b.target), port.attempted)
     }
 
-    @Test fun changingFrameAfterAnInputCanBeResampledButAStaleStartCannotBeRetried() {
+    @Test fun changingFrameIsResampledAndAFrameThatNeverSettlesIsNeverTapped() {
         val after = FixturePort(listOf(first(), second(), result())).apply { unstableSamples += 2 }
         assertTrue(LocalQueryEngine.run(rev, 0, after) is QueryRun.Read)
         assertEquals(listOf(a.target, b.target), after.attempted)
         assertEquals(1, after.waits)
-        val before = FixturePort(listOf(first())).apply { unstableSamples += 1 }
+        val before = FixturePort(listOf(first())).apply { unstableSamples += 1..LocalQueryEngine.LOOKS }
         assertEquals(QueryRun.Halt("STALE_ELEMENT", 0, 0, false), LocalQueryEngine.run(rev, 0, before))
         assertTrue(before.attempted.isEmpty())
     }
 
     @Test fun sameActivityWithBothPagesVisibleHasNotMadeAnApprovedTransition() {
+        // The next title was already on the start page, and the start page never went away.
+        val start = page(heading(a.marker), cell(b.marker, Rect(9, 65, 240, 86)), button(a.target, 100))
         val both = page(heading(a.marker), cell(b.marker, Rect(9, 65, 240, 86)), button(b.target))
-        val port = FixturePort(listOf(first(), both, both, both))
-        assertEquals(QueryRun.Halt("NOT_AT_START", 1, 1, true), LocalQueryEngine.run(rev, 0, port))
+        val port = FixturePort(listOf(start, both))
+        assertEquals(QueryRun.Halt("PAGE_NOT_REACHED", 0, 1, false), LocalQueryEngine.run(rev, 0, port))
         assertEquals(listOf(a.target), port.attempted)
     }
 
@@ -171,7 +176,7 @@ class LocalQueryTest {
         assertEquals(QueryRun.Halt("STALE_ELEMENT", null, 2, false), LocalQueryEngine.run(rev, 0, unit))
         val gone = List(3) { result("8个", marker = "东馆四层") }
         val mismatch = FixturePort(listOf(first(), second()) + gone)
-        assertEquals(QueryRun.Halt("NOT_FOUND", null, 2, false), LocalQueryEngine.run(rev, 0, mismatch))
+        assertEquals(QueryRun.Halt("PAGE_NOT_REACHED", 1, 2, false), LocalQueryEngine.run(rev, 0, mismatch))
         assertEquals(listOf(a.target, b.target), mismatch.attempted)
     }
 
@@ -257,13 +262,37 @@ class LocalQueryTest {
         assertEquals(rev, back.current)
     }
 
-    @Test fun malformedStorageNeverSilentlyLoadsOrOverwrites() {
+    @Test fun malformedStorageIsSetAsideAndNeverBlocksNewQueries() {
         val file = java.io.File(ctx.noBackupFilesDir, "vscreen-local-queries.json")
         val impossible = """{"schema":999,"queries":[]}"""
         file.writeText(impossible)
-        assertThrows(IllegalArgumentException::class.java) { LocalQueries.list(ctx) }
-        assertThrows(IllegalArgumentException::class.java) { LocalQueries.create(ctx, "not-written", pkg, sign, rev.taps, rev.outputs) }
-        assertEquals(impossible, file.readText())
+        LocalQueries.seenSetAside()
+        assertTrue(LocalQueries.list(ctx).isEmpty())
+        assertEquals(1, LocalQueries.setAside)
+        assertEquals(impossible, java.io.File(ctx.noBackupFilesDir, "vscreen-local-queries.broken.json").readText())
+        LocalQueries.seenSetAside()
+        val item = LocalQueries.create(ctx, "after-broken", pkg, sign, rev.taps, rev.outputs)
+        assertEquals(listOf(item), LocalQueries.list(ctx))
+        assertEquals(0, LocalQueries.setAside)
+        LocalQueries.delete(ctx, item)
+    }
+
+    @Test fun duplicateNameAndFullStoreAreRefusedWithTheirOwnCodes() {
+        val first = LocalQueries.create(ctx, "same-name", pkg, sign, rev.taps, rev.outputs)
+        val taken = assertThrows(QueryRefusal::class.java) { LocalQueries.create(ctx, "same-name", pkg, sign, rev.taps, rev.outputs) }
+        assertEquals("NAME_TAKEN", taken.code)
+        val more = (1..15).map { LocalQueries.create(ctx, "q$it", pkg, sign, rev.taps, rev.outputs) }
+        val full = assertThrows(QueryRefusal::class.java) { LocalQueries.create(ctx, "q16", pkg, sign, rev.taps, rev.outputs) }
+        assertEquals("FULL", full.code)
+        (more + first).forEach { LocalQueries.delete(ctx, LocalQueries.list(ctx).first { q -> q.id == it.id }) }
+    }
+
+    @Test fun revisionHistoryKeepsTheActiveAndTheRepairedRevision() {
+        val revs = (1..9).map { rev.copy(number = it, parent = if (it == 1) 0 else 1) }
+        val kept = LocalQueries.keep(revs, 9)
+        assertEquals(LocalQueries.MAX_REVISIONS, kept.size)
+        assertTrue(kept.any { it.number == 1 } && kept.any { it.number == 9 })
+        assertFalse(kept.any { it.number == 2 })
     }
 
     @Test fun storedRevisionCannotChangeTwoStepsOrTheOutput() {

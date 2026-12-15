@@ -489,13 +489,16 @@ internal object CommandSpec {
             val k = listOf(o.name, o.name.replace('-', '_')).firstOrNull { options.has(it) } ?: continue
             // Losing a malformed field option changes the action: bare look requests a picture,
             // and bare ask opens a point picker. Pass invalid values to normal option validation.
+            // An unset value as many MCP clients send it (null, "", "null", false) is no option at all.
             if (o.name == "field" && (c.name == "ask" || c.name == "look")) {
                 val input = options.opt(k)
+                val unset = input == null || input == org.json.JSONObject.NULL || input == false ||
+                    (input is String && (input.isBlank() || input.equals("null", true) || input.equals("false", true)))
                 when {
-                    c.name == "look" -> out += "--field=" + (input as? String)
-                        ?.takeUnless { it.isBlank() || it == "null" || it.startsWith("-") }.orEmpty()
+                    unset -> {}
+                    c.name == "look" -> out += "--field=" + ((input as? String)?.takeUnless { it.startsWith("-") }.orEmpty())
                     input == true || (input is String && input.equals("true", true)) -> out += "--field"
-                    input != false && !(input is String && input.equals("false", true)) -> out += "--field="
+                    else -> out += "--field="
                 }
                 continue
             }

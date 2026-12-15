@@ -49,7 +49,9 @@ internal fun VScreenOffloadHandler.askCmd(sid: String?, args: OffloadArgs): Nati
     val key = "ask:$session:${kind.key}:$question:${choose?.joinToString("|").orEmpty()}"
 
     // The same question again: the answer given meanwhile, or keep waiting on the one already on the phone.
-    val owner = if (kind == UserAsk.Kind.FIELD) call?.takeIf { it.session == session }?.runOwner ?: fieldChanged() else null
+    // A result question is tied to the calling run; without one (no session on the call) there is nothing to bind it to.
+    val owner = if (kind == UserAsk.Kind.FIELD) call?.takeIf { it.session == session }?.runOwner
+        ?: throw ActionError("NO_SESSION", tr(S.vscreen_act_no_session_header_x_vscreen)) else null
     val old = UserAsk.find(key, call?.tokenId ?: "main", owner)?.takeIf { it.kind == kind && it.session == session }
     val d = BackgroundOperation.previewDisplayFor(session)
     val ask = if (old != null && (old.answer != null || old.live)) old else {
@@ -104,7 +106,9 @@ internal fun VScreenOffloadHandler.collectedAsk(ask: UserAsk.Ask, args: OffloadA
     val reply = ask.reply ?: JSONObject()
     feedbackOf(reply)?.let { throw it }
     if (kind == UserAsk.Kind.FIELD) {
-        val field = reply.optJSONObject("field") ?: fieldChanged()
+        val field = JSONObject((reply.optJSONObject("field") ?: fieldChanged()).toString())
+        // The value was read and confirmed; the re-read id only while its ticket lives (a closed screen ends it).
+        if (ask.fieldTicket == null) field.remove("id")
         return ok(args, JSONObject().put("field", field))
     }
     val els = synchronized(VScreenOffloadHandler.lastElements) { VScreenOffloadHandler.lastElements[session] }

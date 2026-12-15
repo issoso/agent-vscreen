@@ -13,7 +13,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.material.icons.filled.Bookmarks
 import com.kilon.agentvscreen.core.ManualScreen
 import androidx.compose.foundation.Canvas
@@ -115,6 +114,10 @@ import kotlin.math.hypot
  * app to my screen" are one tap away.
  */
 class FullscreenActivity : PageActivity() {
+    companion object {
+        /** 2.1.0-beta1: open the on-device queries on their private query panel (a request is waiting there). */
+        const val EXTRA_PRIVATE_QUERIES = "private_queries"
+    }
     override val closeWhenHidden = true
     // The floating window shows the same picture: it steps aside while this page is in front.
 
@@ -122,11 +125,14 @@ class FullscreenActivity : PageActivity() {
     private val teachAsk = mutableIntStateOf(-1)
     /** 1.4.0-beta4: opened to answer this question (its card comes first). */
     private val askOpen = mutableIntStateOf(-1)
+    /** 2.1.0-beta1: opened from the home page's private query request: the on-device queries open on that panel. */
+    private val privateQueriesOpen = mutableStateOf(false)
     /** 1.4.0-beta11: which pane this page shows (the live screen, or saving a lesson). Switching never starts a page. */
     private val pane = mutableStateOf(Pane.LIVE)
     private fun paneOf(i: android.content.Intent?) = runCatching { Pane.valueOf(i?.getStringExtra(Surface.EXTRA) ?: "") }.getOrNull()
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent); teachAsk.intValue = intent.getIntExtra("teach_ask", -1); askOpen.intValue = intent.getIntExtra("ask", askOpen.intValue)
+        if (intent.getBooleanExtra(EXTRA_PRIVATE_QUERIES, false)) privateQueriesOpen.value = true
         paneOf(intent)?.let { pane.value = it; Surface.report(it) }
         sayNow.value = intent.getBooleanExtra(Surface.SAY, false); if (sayNow.value) BriefPlace.ball = false
     }
@@ -152,6 +158,7 @@ class FullscreenActivity : PageActivity() {
         })
         teachAsk.intValue = intent.getIntExtra("teach_ask", -1)
         askOpen.intValue = intent.getIntExtra("ask", -1)
+        privateQueriesOpen.value = intent.getBooleanExtra(EXTRA_PRIVATE_QUERIES, false)
         paneOf(intent)?.let { pane.value = it }
         sayNow.value = intent.getBooleanExtra(Surface.SAY, false); if (sayNow.value) BriefPlace.ball = false
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -229,22 +236,19 @@ class FullscreenActivity : PageActivity() {
         val req: UserAsk.Ask? = when {
             recording -> Teach.recAskId()?.let { UserAsk.byId(it) }
             prepId != null -> UserAsk.byId(prepId)?.takeIf { it.live }
-            else -> waiting.firstOrNull { it.id == focus } ?: waiting.firstOrNull()
+            // 2.1.0-beta1: a result question belongs to the screen and session it was asked on. One from another
+            // session or an earlier screen is not shown here (and not refused for the user): it waits or expires.
+            else -> waiting.filter { it.kind != UserAsk.Kind.FIELD || (it.session == session && it.fieldGeneration == s.generation) }
+                .let { mine -> mine.firstOrNull { it.id == focus } ?: mine.firstOrNull() }
         }
-        var localPicker by remember(session, s.generation) { mutableStateOf(false) }
+        val queriesNow by privateQueriesOpen
         var localQuery by remember(session, s.generation) { mutableStateOf(false) }
-        if (localQuery && ManualScreen.isManual(session)) {
+        if ((localQuery || queriesNow) && ManualScreen.isManual(session)) {
             androidx.compose.runtime.key(session, s.generation, "local-query") {
-                LocalQueryDialog(s.generation) { localQuery = false }
-            }
-        } else if (localPicker) {
-            androidx.compose.runtime.key(session, s.generation, "preview") {
-                FieldPicker(session, s.generation, null) { localPicker = false }
+                LocalQueryDialog(s.generation, startPrivate = queriesNow) { localQuery = false; privateQueriesOpen.value = false }
             }
         } else if (req != null && req.kind == UserAsk.Kind.FIELD && !recording && prepId == null) {
-            if (req.session != session || req.fieldGeneration != s.generation) {
-                LaunchedEffect(req.id) { UserAsk.answer(this@FullscreenActivity, req.id, false) }
-            } else androidx.compose.runtime.key(req.id) {
+            androidx.compose.runtime.key(req.id) {
                 FieldPicker(session, s.generation, req) { UserAsk.answer(this@FullscreenActivity, req.id, false) }
             }
         }
@@ -409,8 +413,6 @@ class FullscreenActivity : PageActivity() {
                         Circle(Icons.Filled.Bookmarks, tr(S.local_query_title), Color(0x33FFFFFF)) { localQuery = true }
                         Spacer(Modifier.width(8.dp))
                     }
-                    Circle(Icons.Filled.CropFree, tr(S.field_pick), Color(0x33FFFFFF)) { localPicker = true }
-                    Spacer(Modifier.width(8.dp))
                 }
                 if (wide || s.screenWidth > s.screenHeight) {
                     Circle(Icons.Filled.ScreenRotation, if (wide) tr(S.fullscreen_activity_switch_to_portrait) else tr(S.fullscreen_activity_switch_to_landscape), Color(0x33FFFFFF)) {

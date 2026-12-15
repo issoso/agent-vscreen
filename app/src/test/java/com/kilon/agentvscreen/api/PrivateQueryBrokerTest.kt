@@ -119,7 +119,8 @@ class PrivateQueryBrokerTest {
         assertNull(b.begin(r.id))
         tick -= PrivateQueryBroker.REQUEST_MS
         wall--
-        assertNull(b.status(peer, r.id).state)
+        // The grant closes; the same pairing still learns that the request did not run, and nothing more.
+        assertEquals(PrivateStatus(r.id, PrivateRunState.NOT_RUN), b.status(peer, r.id))
         assertTrue(b.directory(peer).isEmpty())
         wall++
         assertTrue(b.directory(peer).isEmpty())
@@ -237,11 +238,13 @@ class PrivateQueryBrokerTest {
         assertTrue(b.directory(peer).isEmpty())
     }
 
-    @Test fun failedWriteAheadBlocksExecutionAndUnknownSchemaIsNotOverwritten() {
+    @Test fun failedWriteAheadBlocksExecutionAndUnknownSchemaIsSetAsideNotOverwritten() {
         file.writeText("""{"version":333,"runs":[]}""")
         val bad = broker()
-        assertThrows(IllegalStateException::class.java) { bad.directory(peer) }
-        assertEquals("""{"version":333,"runs":[]}""", file.readText())
+        assertTrue(bad.directory(peer).isEmpty())
+        assertFalse(file.exists())
+        assertEquals("""{"version":333,"runs":[]}""", File(file.path + ".broken").readText())
+        assertEquals(PrivateRunState.QUEUED, ask(allow(bad), bad).state)
 
         val other = File(dir, "blocked-parent")
         // The target's parent is a file, so no queued request can be recorded.
@@ -250,7 +253,38 @@ class PrivateQueryBrokerTest {
             { item }, { true }, { installed }, { tick }, { wall })
         val end = allow(broken)
         assertThrows(Exception::class.java) { ask(end, broken) }
-        assertThrows(IllegalStateException::class.java) { broken.phone() }
+        // Nothing was recorded, so nothing waits on the phone; a failed write never disables the broker for good.
+        assertTrue(broken.phone().pending.isEmpty())
+    }
+
+    @Test fun announcesEachNewRequestOnceAndKeepsStatusAfterRestartForTheSamePairing() {
+        val heard = mutableListOf<String>()
+        val loud = PrivateQueryBroker(journal, { id -> current?.takeIf { it.id == id } }, { it in live },
+            { pkgName -> installed.takeIf { pkgName == pkg } }, { tick }, { wall }, announce = { heard += it.id })
+        val e = allow(loud)
+        val key = UUID.randomUUID().toString()
+        val r = ask(e, loud, key)
+        assertEquals(r, ask(e, loud, key))
+        assertEquals(listOf(r.id), heard)
+        assertEquals(1, loud.waiting())
+        val before = loud.revision.value
+        loud.deny(r.id)
+        assertTrue(loud.revision.value > before)
+        assertEquals(0, loud.waiting())
+        val restarted = broker()
+        assertEquals(PrivateRunState.NOT_RUN, restarted.status(peer, r.id).state)
+        assertNull(restarted.status(stranger, r.id).state)
+        assertNull(restarted.status(peer, r.id).value)
+    }
+
+    @Test fun nextDeadlineIsTheNearestExpiry() {
+        assertNull(b.nextDeadlineMs())
+        val e = allow()
+        assertEquals(PrivateQueryBroker.GRANT_MS, b.nextDeadlineMs())
+        ask(e)
+        assertEquals(PrivateQueryBroker.REQUEST_MS, b.nextDeadlineMs())
+        offset(60_000L)
+        assertEquals(PrivateQueryBroker.REQUEST_MS - 60_000L, b.nextDeadlineMs())
     }
 
     @Test fun terminalHistoryIsBoundedAndNeverDeletesANonTerminalRun() {

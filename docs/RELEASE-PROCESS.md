@@ -14,7 +14,7 @@
 
 ## 2. 候选版本检查清单
 
-1. 更新 `app/build.gradle.kts` 的 `versionCode`、`versionName` 和 `Changes.kt` 顶部的中英 `Release` 条目。运行 `AVS_REGEN=1 ./gradlew --no-daemon :app:testDebugUnitTest`（构建机用 `./build.sh regen`）。确认 `README.md`、`README.zh-CN.md`、`README.ja.md`、`API.md`、`docs/REFERENCE.md` 和 `integrations/operit/dist/packages/agent_vscreen.js` 已同步，二次运行不产生额外 diff，且 `python3 tools/ci/check_aoci_coverage.py` 通过。更新中英 `docs/CHANGELOG*.md` 和非空的 `docs/release-notes/v<version>.md`。
+1. 更新 `app/build.gradle.kts` 的 `versionCode`（按 [ADR-011](decisions/ADR-011-local-queries-private-queries-and-version-codes.md)：2.1.0 从 110 起，96–98 已被本地 alpha 用过不再复用，99–109 留给 2.0.x 热修）、`versionName` 和 `Changes.kt` 顶部的中英 `Release` 条目。运行 `AVS_REGEN=1 ./gradlew --no-daemon :app:testDebugUnitTest`（构建机用 `./build.sh regen`）。确认 `README.md`、`README.zh-CN.md`、`README.ja.md`、`API.md`、`docs/REFERENCE.md` 和 `integrations/operit/dist/packages/agent_vscreen.js` 已同步，二次运行不产生额外 diff，且 `python3 tools/ci/check_aoci_coverage.py` 通过。更新中英 `docs/CHANGELOG*.md` 和非空的 `docs/release-notes/v<version>.md`。
 2. 核对候选提交 CI：`android` 的单元测试、regen、AOCI 覆盖率、ABI、debug hook 和 OCR 资产检查，`operit` 打包以及 `secrets` 全历史扫描都须通过。模拟器矩阵含 `agent-e2e`、`root-e2e`、`shizuku`、`gate`、`confirm-attack`、`public-local` 和 `eval`，每个模拟器任务失败时换新模拟器自动重试一次（`eval` 除外），重试才通过的会留警告注解。只改文档（`docs/**`、`app/`/`torture/` 以外的 `*.md`、`LICENSE`）的 PR 和推送跳过模拟器矩阵（`tools/ci/changes.py`）。推 `v*` 标签时，CI 先等同一提交在 main 上的 push 运行结束：CI 通过且留有未签名 release APK、Device 矩阵覆盖了这份代码（同一提交，或之后只改了文档的祖先提交）就直接复用，只做签名发布；否则为该标签提交再跑整套构建和矩阵（`tools/ci/release_reuse.py`）。
 3. 在真机按 [TASKS.md](TASKS.md) 验受影响功能和基础任务，记下版本、设备、日期及通过/失败情况。有 P0/P1、缺测试证据或沉淀期不足时，不批准正式版。
 4. 核对以上证据后推 `v<version>`，预发布用带 `-` 后缀的标签。CI 通过后自动签名发布。发布后对照官方证书与 `SHA256SUMS.txt`，确认 APK 和 Operit ToolPkg 都挂在对应 Release 上。

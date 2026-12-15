@@ -1,6 +1,7 @@
 package com.kilon.agentvscreen.cmd
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import com.kilon.agentvscreen.S
 import com.kilon.agentvscreen.core.BackgroundOperation
 import com.kilon.agentvscreen.core.BackgroundOperation.ActionError
@@ -20,7 +21,7 @@ internal class FieldCapture(
 ) {
     fun verify(sid: String, match: FieldMatch) {
         if (match.frameVersion != page.version) fieldChanged()
-        verify(sid)
+        verify(sid, match.anchors)
     }
 
     internal fun visualContains(cell: El): Boolean {
@@ -31,31 +32,43 @@ internal class FieldCapture(
         return found.isNotBlank() && normalized(found) == normalized(cell.text)
     }
 
-    internal fun visualProof(step: QueryTap, hit: El): Boolean = visualContains(hit) &&
-        page.routeContext().singleOrNull { it.text == step.marker }?.let { visualContains(it) } == true
+    /** The drawn words agree with the tree for the page marker and the button (or each word of a row). */
+    internal fun visualProof(step: QueryTap, hit: El): Boolean =
+        (if (hit.textBoxes.isEmpty()) visualContains(hit) else page.innerShown(hit)) &&
+            page.routeContext().singleOrNull { it.text == step.marker }?.let { visualContains(it) } == true
+
+    /** What must not change by a single pixel before a tap: the marker, the button and the words on it. */
+    internal fun anchors(step: QueryTap, hit: El): List<Rect> =
+        listOfNotNull(page.routeContext().singleOrNull { it.text == step.marker }?.box, hit.box) + hit.textBoxes
 
     internal fun visualContext(): List<El> = words.orEmpty().map {
         El(0, ScreenText.clean(it.text, maxLen = 0), it.box, false)
     }
 
-    fun verify(sid: String) {
+    /**
+     * The reviewed boxes ([anchors]) must be pixel-identical in the newest picture; the rest of the page may
+     * only have settled (a clock or a spinner). A new label elsewhere cannot move or change what was read.
+     */
+    fun verify(sid: String, anchors: List<Rect>) {
         val d = fieldDisplay(sid, generation)
         if (page.activity != checkedActivity(d, sid)) fieldChanged()
         d.catchUp()
         if (fieldDisplay(sid, generation) !== d) fieldChanged()
-        // The entire observation must remain valid: a new duplicate label elsewhere matters
-        // even if every pixel in the original three boxes is unchanged.
-        if (!Change.identical(frame, d.latestFrame()) ||
+        if (!Change.identicalIn(frame, d.latestFrame(), anchors) ||
             d.hasPendingFrame || fieldDisplay(sid, generation) !== d) fieldChanged()
     }
 }
 
+/** Inside a screen action: the screen was woken (and unparked) by the action itself. */
 private fun fieldDisplay(sid: String, generation: Long): VScreenDisplay {
     val d = BackgroundOperation.previewDisplayFor(sid) ?: fieldChanged()
     val state = BackgroundOperation.state.value
     if (d.displayId <= 0 || d.generation != generation || state.displayId != d.displayId ||
-        state.generation != generation || d.parked || state.powerSaving || state.userStopped ||
-        com.kilon.agentvscreen.host.ThermalGuard.ocrPaused) fieldChanged()
+        state.generation != generation) fieldChanged()
+    if (state.userStopped) throw ActionError("USER_STOPPED", BackgroundOperation.userStoppedMessage())
+    if (com.kilon.agentvscreen.host.ThermalGuard.ocrPaused)
+        throw ActionError("NO_FRAME", com.kilon.agentvscreen.core.VScreenOcr.thermalLine())
+    if (d.parked || state.powerSaving) throw ActionError("NO_FRAME", tr(S.field_unavailable))
     return d
 }
 
@@ -77,8 +90,9 @@ internal fun VScreenOffloadHandler.captureField(sid: String, generation: Long, o
     val frame = snap.frame ?: throw ActionError("NO_FRAME", tr(S.field_unavailable))
     if (snap.staleNote != null || before != snap.activity || before != checkedActivity(d, sid) ||
         fieldDisplay(sid, generation) !== d) fieldChanged()
+    // The page has settled; the boxes a reading depends on are compared exactly once they are known.
     val latest = d.latestFrame() ?: fieldChanged()
-    if (!Change.identical(frame, latest) || d.hasPendingFrame) fieldChanged()
+    if (!Change.identicalIn(frame, latest, emptyList()) || d.hasPendingFrame) fieldChanged()
     return FieldCapture(frame, FieldPage(before, snap.els, snap.version, Clock.wallMs()), generation, snap.items.takeIf { onlyPackage != null })
 }
 
@@ -101,7 +115,7 @@ internal fun VScreenOffloadHandler.readField(sid: String?, args: OffloadArgs): N
     val session = sid ?: fieldChanged()
     val generation = question.fieldGeneration ?: fieldChanged()
     ticket.requireRule(key, call, session, generation)
-    fieldDisplay(session, generation)
+    // An idle screen is parked: the action below wakes it, like any other look.
     return BackgroundOperation.agentAction(session, generation, isRead = true, describe = tr(S.field_read)) { d ->
         val rule = ticket.requireRule(key, call, session, d.generation)
         val captured = captureField(session, d.generation)
@@ -128,74 +142,102 @@ internal interface QueryPort {
     fun check()
     fun sample(): FieldPage
     fun authorizeTap(step: QueryTap, hit: El)
-    fun tap(hit: El)
+    /** [dispatched] runs immediately before the input is handed to Android, never earlier. */
+    fun tap(hit: El, dispatched: () -> Unit)
     fun verifyRead(match: FieldMatch)
-    fun settledWait()
+    /** Pause before look number [look] (1, 2, …) of the same page; longer each time. */
+    fun settledWait(look: Int)
 }
 
-/** No hidden routes, generative choices, arbitrary scripts, or continuation after a failed input. */
+/**
+ * No hidden routes, generative choices, arbitrary scripts, or continuation after a failed input.
+ *
+ * The run starts only on the first reviewed page; it never navigates there itself. A step can be
+ * repaired only when the run stood on that step's page (same activity and marker) and its button was
+ * missing, duplicated or not safe. After a tap, the next page must prove the tap did something: its
+ * marker was not there before, or the tapped page is gone. If that never shows, the tap is reported,
+ * not offered for repair: what is wrong may be any later page.
+ */
 internal object LocalQueryEngine {
+    /** Looks at one page while it loads: about five seconds in all with [settleMs]. */
+    const val LOOKS = 8
+    private val settling = setOf("STALE_ELEMENT", "NOT_FOUND", "AMBIGUOUS", "NOT_AT_START")
+    private val repairable = setOf("NOT_FOUND", "AMBIGUOUS", "UNSAFE_STEP")
+
     fun run(revision: QueryRevision, option: Int, port: QueryPort): QueryRun {
         var index: Int? = null
         var sent = 0
-        var locating = false
+        var onStepPage = false
+        var previous: QueryTap? = null
+        var lastTap = -1
+        var nextShownBefore = false
         val output = revision.outputs.getOrNull(option) ?: return QueryRun.Halt("INVALID_ARGS", null, 0, false)
         val pkg = output.activity.substringBefore('/')
         try { LocalQueries.verify(pkg, revision.taps, revision.outputs) }
         catch (_: IllegalArgumentException) { return QueryRun.Halt("INVALID_ARGS", null, 0, false) }
+        fun notReached(): QueryRun = if (previous == null) QueryRun.Halt("NOT_AT_START", null, 0, false)
+            else QueryRun.Halt("PAGE_NOT_REACHED", lastTap, sent, false)
         try {
-            fun <T> resolve(previous: QueryTap?, expected: String, read: (FieldPage) -> T): T {
-                // Only observations may retry after a tap. If anything explicitly refuses
-                // input (scope, Stop, auth, secure content, ambiguity), never treat it as loading.
-                val attempts = if (previous == null) 1 else 3
-                repeat(attempts) { i ->
+            fun <T> look(read: (FieldPage) -> T): T {
+                var last: Exception? = null
+                for (n in 0 until LOOKS) {
+                    if (n > 0) port.settledWait(n)
                     port.check()
+                    onStepPage = false
                     val page = try { port.sample() } catch (e: ActionError) {
-                        // The picture can still be settling just after a confirmed input. Retry
-                        // capture only, never a stale value/type decision or an uncertain gesture.
-                        if (e.code != "STALE_ELEMENT" || i + 1 >= attempts) throw e
-                        port.settledWait()
-                        return@repeat
+                        if (e.code != "STALE_ELEMENT") throw e
+                        last = e; continue
                     }
                     if (page.activity.substringBefore('/') != pkg)
                         throw QueryRefusal("APP_CHANGED", tr(S.local_query_wrong_page))
-                    try {
-                        if (page.activity != expected ||
-                            (previous != null && previous.activity == expected && page.containsMarker(previous.marker)))
-                            throw ActionError("NOT_AT_START", tr(S.local_query_wrong_page))
-                        return read(page)
-                    } catch (e: ActionError) {
-                        if (i + 1 >= attempts || e.code !in setOf("NOT_AT_START", "NOT_FOUND")) throw e
+                    try { return read(page) } catch (e: ActionError) {
+                        if (e.code !in settling) throw e
+                        last = e
+                    } catch (e: QueryRefusal) {
+                        // A button can be covered by a page still sliding in; a refusal of any other kind is final.
+                        if (e.code != "UNSAFE_STEP") throw e
+                        last = e
                     }
-                    port.settledWait()
                 }
-                error("unreachable")
+                throw checkNotNull(last)
             }
-            var previous: QueryTap? = null
+            fun arrive(page: FieldPage, activity: String, marker: String) {
+                val p = previous
+                val shown = page.shows(activity, marker) &&
+                    (p == null || !nextShownBefore || !page.shows(p.activity, p.marker))
+                if (!shown) throw ActionError("NOT_AT_START", tr(S.local_query_wrong_page))
+            }
             for ((i, step) in revision.taps.withIndex()) {
                 index = i
-                locating = true
-                val hit = resolve(previous, step.activity) { it.routeTarget(step) }
-                locating = false
-                port.authorizeTap(step, hit)
+                val (page, hit) = look { page ->
+                    arrive(page, step.activity, step.marker)
+                    onStepPage = true
+                    val hit = page.routeTarget(step)
+                    port.authorizeTap(step, hit)
+                    page to hit
+                }
+                onStepPage = false
                 port.check()
-                // A dispatch that throws may have reached Android. Count the attempt and never retry it.
-                sent++
-                port.tap(hit)
+                val next = revision.taps.getOrNull(i + 1)?.let { it.activity to it.marker } ?: (output.activity to output.page)
+                nextShownBefore = page.shows(next.first, next.second)
+                // A dispatch that throws may have reached Android. Count it and never retry it.
+                port.tap(hit) { sent++ }
                 previous = step
+                lastTap = i
             }
             index = null
-            locating = false
-            val match = resolve(previous, output.activity) { it.resolve(output) }
-            port.verifyRead(match)
+            val match = look { page ->
+                arrive(page, output.activity, output.page)
+                page.resolve(output).also { port.verifyRead(it) }
+            }
             port.check()
             return QueryRun.Read(QueryReading(output.label, match.value.text, match.checkedAt,
                 if (match.value.fromA11y) "accessibility" else "ocr"), sent)
         } catch (e: QueryRefusal) {
-            return QueryRun.Halt(e.code, index, sent, locating && index != null && e.code == "UNSAFE_STEP")
+            return QueryRun.Halt(e.code, index, sent, onStepPage && index != null && e.code in repairable)
         } catch (e: ActionError) {
-            val repair = locating && index != null && e.code in setOf("NOT_FOUND", "AMBIGUOUS", "NOT_AT_START")
-            return QueryRun.Halt(e.code, index, sent, repair)
+            if (e.code == "NOT_AT_START") return notReached()
+            return QueryRun.Halt(e.code, index, sent, onStepPage && index != null && e.code in repairable)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             return QueryRun.Halt("CANCELLED", index, sent, false)
@@ -207,6 +249,9 @@ internal object LocalQueryEngine {
 
 private fun refuseQuery(code: String, text: Int): Nothing = throw QueryRefusal(code, tr(text))
 
+/** Pauses between looks at a loading page: 260 ms, then longer, up to 1.2 s. */
+internal fun settleMs(look: Int): Long = (260L * (look + 1) / 2 + 130L).coerceIn(260L, 1_200L)
+
 /** Only a local foreground dialog calls this function; the shared queue still admits one screen writer. */
 internal fun runLocalQuery(
     context: android.content.Context, item: LocalQuery, option: Int, generation: Long, epoch: Long,
@@ -217,24 +262,26 @@ internal fun runLocalQuery(
     val control = com.kilon.agentvscreen.core.Control
     val handler = VScreenOffloadHandler(context.applicationContext)
     val wait = Clock.Wait(30_000L)
+    fun checkQuery() {
+        if (!LocalQueries.sameRevision(context, item)) refuseQuery("STALE_QUERY", S.local_query_stale)
+        if (LocalQueries.signer(context, item.pkg) != item.signer) refuseQuery("SIGNER_CHANGED", S.local_query_signer_changed)
+    }
     return try {
         VScreenOffloadHandler.localQueryQueue(cancelled) {
             if (cancelled()) refuseQuery("CANCELLED", S.local_query_cancelled)
-            if (!LocalQueries.sameRevision(context, item) || LocalQueries.signer(context, item.pkg) != item.signer)
-                refuseQuery("STALE_QUERY", S.local_query_stale)
+            checkQuery()
             BackgroundOperation.withManualQuery(generation, epoch) { plan ->
                 val isRead = item.current.taps.isEmpty()
                 BackgroundOperation.agentAction(sid, generation, isRead = isRead, describe = tr(S.local_query_title), recordAction = false) { d ->
                     var sampled: FieldCapture? = null
-                    var allowed: QueryTap? = null
+                    var allowed: Pair<QueryTap, List<Rect>>? = null
                     val port = object : QueryPort {
                         override fun check() {
                             if (cancelled() || Thread.currentThread().isInterrupted) refuseQuery("CANCELLED", S.local_query_cancelled)
                             if (wait.remainingMs() == 0L) refuseQuery("QUERY_TIMEOUT", S.local_query_timeout)
                             if (!BackgroundOperation.manualQueryReady(BackgroundOperation.state.value, generation, plan, held = false))
                                 refuseQuery("CONTROL_CHANGED", S.local_query_own_screen)
-                            if (!LocalQueries.sameRevision(context, item) || LocalQueries.signer(context, item.pkg) != item.signer)
-                                refuseQuery("STALE_QUERY", S.local_query_stale)
+                            checkQuery()
                             control.admitInput()
                         }
                         override fun sample(): FieldPage {
@@ -249,27 +296,29 @@ internal fun runLocalQuery(
                             if (Guard.require(Guard.Act.INPUT, pkg, sid) is Guard.Verdict.Ask)
                                 refuseQuery("CONFIRM_PENDING", S.local_query_needs_manual)
                             verifyLocalButton(context, d, capture, step, hit)
-                            capture.verify(sid)
-                            allowed = step
+                            val anchors = capture.anchors(step, hit)
+                            capture.verify(sid, anchors)
+                            allowed = step to anchors
                         }
-                        override fun tap(hit: El) {
-                            val step = checkNotNull(allowed)
+                        override fun tap(hit: El, dispatched: () -> Unit) {
+                            val (step, anchors) = checkNotNull(allowed)
                             val frame = checkNotNull(sampled)
                             allowed = null
                             check()
                             // Recheck app rules at injection, after the visual proof and any disk/binder work.
                             if (Guard.require(Guard.Act.INPUT, item.pkg, sid) is Guard.Verdict.Ask)
                                 refuseQuery("CONFIRM_PENDING", S.local_query_needs_manual)
-                            frame.verify(sid)
+                            frame.verify(sid, anchors)
                             control.admitInput()
                             if (cancelled()) refuseQuery("CANCELLED", S.local_query_cancelled)
                             if (VScreenShell.topActivity(d.displayId) != step.activity) fieldChanged()
+                            dispatched()
                             val outcome = VScreenShell.tap(d.displayId, hit.box.centerX(), hit.box.centerY())
                             if (!outcome.ok) throw ActionError(outcome.code, tr(S.local_query_unknown_effect))
                         }
                         override fun verifyRead(match: FieldMatch) = checkNotNull(sampled).verify(sid, match)
-                        override fun settledWait() {
-                            val n = wait.remainingMs(260L)
+                        override fun settledWait(look: Int) {
+                            val n = wait.remainingMs(settleMs(look))
                             if (n <= 0L) refuseQuery("QUERY_TIMEOUT", S.local_query_timeout)
                             Thread.sleep(n)
                         }
@@ -290,6 +339,22 @@ internal fun runLocalQuery(
     }
 }
 
+/** The words a wordless clickable node takes from the plain text inside it, as the report names it. */
+private fun innerWords(node: com.kilon.agentvscreen.core.A11yTree.Node): String {
+    val words = ArrayList<String>()
+    fun walk(n: com.kilon.agentvscreen.core.A11yTree.Node) {
+        n.children.forEach { c ->
+            if (!c.visible) return@forEach
+            val i = c.info
+            if (i.isClickable || i.isEditable || i.isCheckable || i.isScrollable || i.isPassword) return@forEach
+            walk(c)
+            c.words?.let { w -> tidy(w).let { (kind, text) -> if (kind == ElKind.TEXT) words += text } }
+        }
+    }
+    walk(node)
+    return containerWords(words)
+}
+
 /** Fail closed rather than tapping in an unverified app, room, dialog, input or risk decision. */
 private fun verifyLocalButton(
     context: android.content.Context, d: VScreenDisplay, capture: FieldCapture, step: QueryTap, hit: El,
@@ -304,11 +369,18 @@ private fun verifyLocalButton(
                 android.graphics.Rect.intersects(d.toFrame(n.box), hit.box)))
         }) refuseQuery("UNSAFE_STEP", S.local_query_not_a_button)
     fun exact(text: CharSequence?) = text?.toString()?.let { ScreenText.clean(it, maxLen = 0).trim() }
-    val candidates = tree.nodes.filter { n -> n.visible && n.info.packageName?.toString() == pkg && exact(n.info.text) == step.target }
+    val row = hit.textBoxes.isNotEmpty()
+    // A text button says the words itself; a row or card is named by the plain words inside it.
+    fun named(n: com.kilon.agentvscreen.core.A11yTree.Node) =
+        if (row) n.info.text.isNullOrBlank() && n.info.contentDescription.isNullOrBlank() && innerWords(n) == step.target
+        else exact(n.info.text) == step.target
+    val candidates = tree.nodes.filter { n ->
+        n.visible && n.info.packageName?.toString() == pkg && (!row || d.toFrame(n.box) == hit.box) && named(n)
+    }
     val n = candidates.singleOrNull() ?: refuseQuery("UNSAFE_STEP", S.local_query_not_a_button)
     if (!n.info.refresh() || !n.info.isVisibleToUser || !n.info.isEnabled || !n.info.isClickable ||
         n.info.isEditable || n.info.isPassword || n.info.isCheckable || n.info.isScrollable ||
-        n.info.packageName?.toString() != pkg || exact(n.info.text) != step.target ||
+        n.info.packageName?.toString() != pkg || !named(n) ||
         d.toFrame(android.graphics.Rect().also { n.info.getBoundsInScreen(it) }) != hit.box)
         refuseQuery("UNSAFE_STEP", S.local_query_not_a_button)
     // Classify in the same live window. Query execution cannot itself answer a new consent.
@@ -324,8 +396,8 @@ private fun requireRepairScreen(context: android.content.Context, item: LocalQue
     check(Call.current() == null)
     if (!BackgroundOperation.manualQueryReady(BackgroundOperation.state.value, generation, epoch, held = true))
         refuseQuery("CONTROL_CHANGED", S.local_query_own_screen)
-    if (!LocalQueries.sameRevision(context, item) || LocalQueries.signer(context, item.pkg) != item.signer)
-        refuseQuery("STALE_QUERY", S.local_query_stale)
+    if (!LocalQueries.sameRevision(context, item)) refuseQuery("STALE_QUERY", S.local_query_stale)
+    if (LocalQueries.signer(context, item.pkg) != item.signer) refuseQuery("SIGNER_CHANGED", S.local_query_signer_changed)
 }
 
 internal fun previewQueryRepair(
@@ -335,13 +407,18 @@ internal fun previewQueryRepair(
     val existing = item.current.taps.getOrNull(index) ?: refuseQuery("INVALID_ARGS", S.local_query_not_a_button)
     val sid = com.kilon.agentvscreen.core.ManualScreen.SESSION
     val capture = with(VScreenOffloadHandler(context.applicationContext)) { captureField(sid, generation, item.pkg) }
-    if (existing.activity != capture.page.activity) refuseQuery("NOT_AT_START", S.local_query_wrong_page)
-    val cells = capture.page.routeContext().groupBy { it.text }.values.mapNotNull { it.singleOrNull() }
-        .filter { it.fromA11y && LocalQueries.text(it.text) && capture.visualContains(it) }
-    capture.verify(sid)
+    // Only the page the run stopped on: the same activity, still showing the step's marker.
+    if (!capture.page.shows(existing.activity, existing.marker)) refuseQuery("NOT_AT_START", S.local_query_wrong_page)
+    fun once(els: List<El>) = els.groupBy { it.text }.values.mapNotNull { it.singleOrNull() }
+        .filter { it.fromA11y && LocalQueries.text(it.text) }
+    val markers = once(capture.page.routeContext()).filter { it.plain && capture.visualContains(it) }
+    val targets = once(capture.page.routeTargets()).filter {
+        it.clickable && it.checked == null && !it.editable &&
+            (if (it.textBoxes.isEmpty()) capture.visualContains(it) else capture.page.innerShown(it))
+    }
+    capture.verify(sid, emptyList())
     requireRepairScreen(context, item, generation, epoch)
-    QueryRepairChoices(cells.filter { it.plain }.map { it.text }.take(24),
-        cells.filter { it.clickable && it.checked == null && !it.editable }.map { it.text }.take(24))
+    QueryRepairChoices(markers.map { it.text }.take(24), targets.map { it.text }.take(24))
 }
 
 internal fun saveQueryRepair(
@@ -353,8 +430,9 @@ internal fun saveQueryRepair(
     val d = fieldDisplay(sid, generation)
     if (Guard.require(Guard.Act.INPUT, item.pkg, sid) is Guard.Verdict.Ask) refuseQuery("CONFIRM_PENDING", S.local_query_needs_manual)
     val capture = with(VScreenOffloadHandler(context.applicationContext)) { captureField(sid, generation, item.pkg) }
-    verifyLocalButton(context, d, capture, step, capture.page.routeTarget(step))
-    capture.verify(sid)
+    val hit = capture.page.routeTarget(step)
+    verifyLocalButton(context, d, capture, step, hit)
+    capture.verify(sid, capture.anchors(step, hit))
     requireRepairScreen(context, item, generation, epoch)
     LocalQueries.repair(context, item, index, step)
 }
@@ -379,8 +457,8 @@ internal fun saveLocalQueryFromLesson(
     require(rules.all { it.activity == proof.activity })
     val signer = LocalQueries.signer(context, pkg) ?: refuseQuery("STALE_QUERY", S.local_query_stale)
     val captured = with(VScreenOffloadHandler(context.applicationContext)) { captureField(lesson.session, proof.generation, pkg) }
-    rules.forEach { captured.page.resolve(it) }
-    captured.verify(lesson.session)
+    val anchors = rules.flatMap { captured.page.resolve(it).anchors }
+    captured.verify(lesson.session, anchors)
     checkReview()
     LocalQueries.create(context, name, pkg, signer, taps, rules)
 }

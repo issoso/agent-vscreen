@@ -384,6 +384,7 @@ look x1,y1,x2,y2 的旧写法：放大看一块区域（图边上标着副屏坐
 | `METHOD` | `fix_command` | 这个地址要用另一种 HTTP 方法。 |
 | `NOT_ALLOWED` | `ask_user` | 其它设备访问没有打开或没有登录。 |
 | `NO_SHOT` | `look` | 这张截图已经不在了（只留最近 300 张，副屏释放时清空）。重新看一眼。 |
+| `UNAVAILABLE` | `ask_user` | 私人查询：这项查询、请求或结果现在不可用（未开放、已过期、被拒绝或手机用户还没分享）。不要自动重跑，告诉用户。 |
 | `PEER_DENIED` | `ask_user` | 这台设备不在用户的允许名单里。 |
 | `REPLAYED` | `fix_command` | 这个签名请求已经收到过一次。每个请求用新的 Nonce。 |
 | `BODY_TOO_LARGE` | `fix_command` | 请求体太大（上限 1 MB）。 |
@@ -779,6 +780,7 @@ scope: `look`
 | `METHOD` | `fix_command` | This address needs another HTTP method. |
 | `NOT_ALLOWED` | `ask_user` | Access from other devices is off or not signed in. |
 | `NO_SHOT` | `look` | That screenshot is gone (only the last 300 are kept; they are cleared when the screen is released). Look again. |
+| `UNAVAILABLE` | `ask_user` | Private queries: the query, request or result is not available now (not exposed, expired, declined or not shared by the phone user yet). Do not rerun it automatically; tell the user. |
 | `PEER_DENIED` | `ask_user` | This device is not on the user's allow list. |
 | `REPLAYED` | `fix_command` | This signed request was already received once. Use a fresh nonce for every request. |
 | `BODY_TOO_LARGE` | `fix_command` | The request body is too large (at most 1 MB). |
