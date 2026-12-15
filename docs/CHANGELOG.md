@@ -2,6 +2,15 @@
 
 Full release history follows newest first. See also [GitHub Releases](https://github.com/kilolonion/agent-vscreen/releases) and [中文版本记录](CHANGELOG.zh-CN.md).
 
+## 2.0.4 (versionCode 95)
+
+Stable release covering 2.0.4-beta1 to beta8 (code 87–94), plus:
+
+- **Remote access follows the service in On demand** (#126): built-in Tailscale and public access are online while the service runs, and public access no longer keeps an On demand service running; opening the access, remote or public pages wakes the service so checks and pairing work; stopping the service no longer turns public access off; the public page shows when it is online and can switch to Always running or a schedule.
+- **The local port stays up while On demand sleeps** (#135): the privileged helper has a `SLEEP` call (protocol 25) that releases all screens, gives back frozen apps and restores muted sound but keeps the process and Gate, so local MCP and HTTP clients wake the app instead of being refused; an older helper that does not know the call is ended as before.
+
+Summary of the betas: change the agent port in the app, focused feedback with privacy-preserving diagnostics (beta1, #100, #102); connection status on Connect, pages updating on change, elapsed-time waits, multi-session and continuation fixes, append-only event journal and one task-lifecycle table (beta2, #105–#109); a cleaner Connect page and records filter (beta3, #111); public MCP dynamic client registration, kept notes and lessons recalled, faster CI (beta4, #113–#116); frames on demand, compressed replies and byte counts (beta5, #118, #119); dead picture feed reconnect, Samsung Wake when needed tip (beta6, #121, #122); Spanish interface, closed loops from the current picture, pages that forbid screenshots, CLI NOT_READY, reading models freed when idle (beta7, #125, #127–#130); muting checked against what is heard (beta8, #133). Details below.
+
 ## 2.0.4-beta8 (versionCode 94)
 
 - **Muting is checked against what is heard** (#133): muting sets a system switch, and a track that is already playing may only follow it when the app plays again. The players in `dumpsys audio` are now read back: App sound lists what is heard now, marks an app that is muted but still playing (pause and play again in the app), and lists sound from another package such as a game runtime with its own uid, which can be muted there; manual mute and `sound mute` say when the playing track was not stopped; `sound list` adds `heard`.
