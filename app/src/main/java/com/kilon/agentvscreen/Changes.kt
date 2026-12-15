@@ -38,6 +38,22 @@ object Changes {
     /** Releases ordered newest first. Add a new [Release] entry whenever versionCode bumps. */
     val releases: List<Release> = listOf(
         Release(
+            versionCode = 95,
+            versionName = "2.0.4",
+            items = listOf(
+                Item(Kind.IMPROVED, Audience.USER, "按需模式下远程入口随服务在线",
+                    "按需模式下，内置 Tailscale 和公网改为随服务在线，开着公网也不会让服务一直运行；打开接入状态、远程或公网页会唤醒服务，便于自检和配对；关闭服务不再关掉公网开关；公网页新增“在线时间”，可改为常驻运行或预约在线时段。",
+                    "Remote access follows the service in On demand",
+                    "In On demand, built-in Tailscale and public access are online while the service runs, and public access no longer keeps the service running; opening the access, remote or public pages wakes the service for checks and pairing; stopping the service no longer turns public access off; the public page shows when it is online and can switch to Always running or a schedule.",
+                    null),
+                Item(Kind.IMPROVED, Audience.BOTH, "按需休眠时本机端口仍可用",
+                    "按需模式休眠时，副屏助手不再退出，只释放副屏、交还冻结的应用并恢复静音，继续守住本机端口；任何本机 MCP 或 HTTP 请求都会唤醒应用，不再连接被拒。",
+                    "The local port stays up while On demand sleeps",
+                    "When On demand sleeps, the screen helper no longer exits: it releases the screens, gives back frozen apps and restores muted sound, and keeps the local port, so any local MCP or HTTP request wakes the app instead of being refused.",
+                    null),
+            ),
+        ),
+        Release(
             versionCode = 94,
             versionName = "2.0.4-beta8",
             items = listOf(
