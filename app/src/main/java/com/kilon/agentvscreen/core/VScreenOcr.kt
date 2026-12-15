@@ -150,9 +150,10 @@ internal object VScreenOcr {
     fun thermalLine(): String = tr(S.vscreen_ocr_the_phone_is_hot_so)
 
     private fun reusable(c: Result?, displayId: Int, frame: Bitmap, version: Long, exactFrame: Boolean): Boolean {
-        if (c == null || c.displayId != displayId || c.error != null) return false
+        // Neither a coarse signature nor a (display ID, version) reused after recreation is
+        // identity proof. Field reads are isolated from the shared perception cache.
+        if (exactFrame || c == null || c.displayId != displayId || c.error != null) return false
         if (c.frameVersion == version) return true
-        if (exactFrame) return false // A single digit can change inside an otherwise identical page.
         // A new frame number with the same picture (cursor blink, redraw) reuses the result.
         val sig = ScreenSig.of(frame) ?: return false
         val old = c.sig ?: return false
@@ -525,7 +526,7 @@ internal object VScreenOcr {
                 accurateMs = if (accurateMs == 0L) took else (accurateMs * 3 + took) / 4
                 fastError = null
                 return Result(items, displayId, version, took, null, ScreenSig.of(frame),
-                    engine = VScreenPaddleOcr.ENGINE).also { accurateCache = it }
+                    engine = VScreenPaddleOcr.ENGINE).also { if (!exactFrame) accurateCache = it }
             } catch (t: Throwable) {
                 if (mlkitCrashed) {
                     val msg = tr(S.vscreen_ocr_pp_ocrv6_failed_and_ml, t.javaClass.simpleName, t.message)
@@ -629,7 +630,7 @@ internal object VScreenOcr {
             for (block in text.textBlocks) for (line in block.lines) items += segment(line)
             items.sortWith(compareBy<Item>({ it.box.top / 8 }, { it.box.left }))
             fastError = null
-            Result(items, displayId, version, SystemClock.elapsedRealtime() - t0, null, ScreenSig.of(frame)).also { cache = it }
+            Result(items, displayId, version, SystemClock.elapsedRealtime() - t0, null, ScreenSig.of(frame)).also { if (!exactFrame) cache = it }
         } catch (t: Throwable) {
             val cause = t.cause ?: t
             AppLogger.warning(TAG, "OCR failed: ${cause.javaClass.simpleName}: ${cause.message}")

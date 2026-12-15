@@ -90,6 +90,10 @@ object Change {
     }
     const val LOCAL_CHANGED = 0.2
 
+    /** Identity-sensitive observations cannot tolerate sampling, a small edit or an unknown frame. */
+    internal fun identical(a: Bitmap, b: Bitmap?): Boolean =
+        b != null && !a.isRecycled && !b.isRecycled && (a === b || runCatching { a.sameAs(b) }.getOrDefault(false))
+
     /** [a] and [b] are the same at [level] (false when they cannot be compared). */
     fun same(a: Bitmap?, b: Bitmap?, level: Level, region: Rect? = null, skip: List<Rect> = emptyList()): Boolean =
         ratio(a, b, region, skip).let { it >= 0.0 && it <= level.max }

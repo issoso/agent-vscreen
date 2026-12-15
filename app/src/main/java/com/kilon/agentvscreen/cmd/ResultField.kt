@@ -38,6 +38,9 @@ internal data class FieldMatch(
     val rule: FieldRule, val value: El, val label: El, val page: El,
     val frameVersion: Long, val checkedAt: Long,
 ) {
+    /** The Send tap applies to exactly the reviewed rule and value. A refresh is never consent. */
+    fun confirms(reviewed: FieldMatch): Boolean = rule == reviewed.rule && value.text == reviewed.value.text
+
     // Page marker and activity stay local. Only the approved label and value leave this reader.
     fun result(id: String): JSONObject {
         val parsed = FieldValue.parse(value.text)
@@ -51,36 +54,58 @@ internal data class FieldMatch(
 }
 
 /**
- * Tappable wrappers are useful for operating the screen, but a row's unnamed wrapper must not
- * consume both cells. A fresh visual number wins over a lagging tree, including "8" vs "18".
- * Keep the input masks even when the normal merger would discard a duplicate wrapper.
+ * Independent cells only. The general tap-target merger deliberately uses fuzzy word containment
+ * ("8" in "18", "Room" in "Rooms") and may absorb whole rows. Neither is proof of the same field.
+ * Identical visual/tree words at one place count once. On disagreement, keep the current visible
+ * words, not a stale accessibility label, unit or sign. Never split a single visual line into cells.
  */
+private val El.privateField: Boolean
+    get() = password || editable || search || kind == ElKind.LINK
+
 internal fun fieldElements(height: Int, nodes: List<El>, ocr: List<VScreenOcr.Item>?): List<El> {
-    val (hidden, visible) = nodes.partition { it.password || it.editable || it.search || it.kind == ElKind.LINK }
-    val words = ocr.orEmpty().filter { word ->
-        !VScreenOcr.isJunk(word) && hidden.none { Rect.intersects(it.box, word.box) }
+    val masks = nodes.filter { it.privateField }
+    fun allowed(b: Rect) = !b.isEmpty && b.top >= 0 && b.bottom <= height &&
+        masks.none { Rect.intersects(it.box, b) }
+    val words = ocr.orEmpty().filter { allowed(it.box) && !VScreenOcr.isJunk(it) }.map {
+        val (kind, text) = tidy(it.text)
+        El(0, if (kind == ElKind.TEXT) text else "", Rect(it.box), false, kind = kind)
     }
-    val cells = visible.filter { node ->
-        !node.placeholder && !node.scrollable && !node.iconButton &&
-            hidden.none { Rect.intersects(it.box, node.box) } &&
-            !(node.text.any(Char::isDigit) && words.any { word ->
-                node.box.contains(word.cx, word.cy) && word.text.any(Char::isDigit) &&
-                    node.text.filter(Char::isDigit) != word.text.filter(Char::isDigit)
-            })
+    val consumed = HashSet<El>()
+    val tree = nodes.filter { node ->
+        !node.privateField && !node.placeholder && !node.scrollable && !node.iconButton &&
+            !node.detected && allowed(node.box) && node.text.isNotBlank()
     }
-    return mergeElements(height, cells, words) + hidden
+    val accepted = tree.filter { node ->
+        val b = node.box
+        // A labelled container is not an extra column, nor an alternative stable page marker.
+        if (tree.any { it !== node && b != it.box && b.contains(it.box) }) return@filter false
+        val drawn = words.filter { word ->
+            b.contains(word.box.centerX(), word.box.centerY()) || word.box.contains(b.centerX(), b.centerY())
+        }
+        if (drawn.isEmpty()) return@filter true
+        val visual = drawn.sortedBy { it.box.left }.joinToString("") { it.text }.filterNot(Char::isWhitespace)
+        val same = visual == ScreenText.clean(node.text, maxLen = 0).filterNot(Char::isWhitespace)
+        if (same) consumed += drawn
+        same
+    }
+    // Only rectangles and the exclusion flag survive for private inputs; never keep their content.
+    return accepted + words.filterNot { it in consumed } + masks.map {
+        El(0, "", Rect(it.box), true, kind = ElKind.NO_TEXT, password = true)
+    }
 }
 
 /** A single immutable observation. The picker and later reads run exactly the same resolver. */
 internal class FieldPage(
     val activity: String, elements: List<El>, val version: Long, val checkedAt: Long,
 ) {
-    private val privateBoxes = elements.filter { it.editable || it.password || it.search || it.kind == ElKind.LINK }.map { it.box }
+    private val excluded = elements.filter { el ->
+        el.privateField || el.text.length > 80 || el.text.endsWith("…") || el.text.endsWith("...") ||
+            ShotStore.REF in ScreenText.clean(el.text, maxLen = 0)
+    }.map { Rect(it.box) }
     private val cells = elements.filter { el ->
         !el.placeholder && !el.iconButton && !el.detected && !el.scrollable && !el.box.isEmpty &&
-            el.text.isNotBlank() && ShotStore.REF !in el.text && el.text.length <= 80 && !el.text.endsWith("…") &&
-            privateBoxes.none { Rect.intersects(it, el.box) }
-    }.map { it.copy(text = ScreenText.clean(it.text), box = Rect(it.box)) }.filter { it.text.isNotBlank() && ShotStore.REF !in it.text }
+            el.text.isNotBlank() && excluded.none { Rect.intersects(it, el.box) }
+    }.map { it.copy(text = ScreenText.clean(it.text), box = Rect(it.box)) }.filter { it.text.isNotBlank() }
 
     private fun unique(matches: List<El>): El = when (matches.size) {
         0 -> throw ActionError("NOT_FOUND", tr(S.field_missing))
@@ -108,11 +133,12 @@ internal class FieldPage(
         if (page.box.bottom > label.box.top) fieldChanged()
         // Count all right-hand cells before testing type. A second column, even of a different type,
         // must not silently replace the cell the user selected.
-        val value = unique(cells.filter { el ->
-            val a = label.box
-            val b = el.box
-            b.left >= a.right && abs(b.centerY() - a.centerY()) * 2 <= minOf(a.height(), b.height())
-        })
+        val a = label.box
+        fun beside(b: Rect) = b.left >= a.right &&
+            abs(b.centerY() - a.centerY()) * 2 <= minOf(a.height(), b.height())
+        // Do not let an inaccessible or truncated cell redirect a read to a different column.
+        if (excluded.any(::beside)) throw ActionError("NOT_FOUND", tr(S.field_missing))
+        val value = unique(cells.filter { beside(it.box) })
         val parsed = FieldValue.parse(value.text)
         if ((parsed.number != null) != rule.numeric || parsed.unit != rule.unit) fieldChanged()
         return FieldMatch(rule, value, label, page, version, checkedAt)

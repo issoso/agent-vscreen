@@ -363,6 +363,8 @@ class VScreenDisplay private constructor(
     @Volatile private var pumpWatchdog: LoopWatchdog.ExternalHandle? = null
     /** When [pending] arrived (elapsed realtime), -1 = no frame is held back. Written on the pump thread only. */
     @Volatile private var heldAtMs = -1L
+    /** A timed-out catch-up must not turn a superseded picture into an exact observation. */
+    internal val hasPendingFrame: Boolean get() = heldAtMs >= 0L
     private var pendingWasPreviewed = false
 
     /** Pump thread only: keep [img] as the held-back frame; the one held before is older and is closed. */

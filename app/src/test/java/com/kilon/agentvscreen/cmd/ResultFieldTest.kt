@@ -2,6 +2,10 @@ package com.kilon.agentvscreen.cmd
 
 import android.graphics.Rect
 import androidx.compose.ui.geometry.Offset
+import com.kilon.agentvscreen.api.ApiConfig
+import com.kilon.agentvscreen.api.ApiServer
+import com.kilon.agentvscreen.api.Mcp
+import com.kilon.agentvscreen.api.Tokens
 import com.kilon.agentvscreen.core.BackgroundOperation.ActionError
 import com.kilon.agentvscreen.core.Clock
 import com.kilon.agentvscreen.core.VScreenOcr
@@ -160,5 +164,247 @@ class ResultFieldTest {
         assertFalse(result.output.contains("East"))
         ask.reply = JSONObject().put("kind", "text").put("text", "fallback")
         refuses("STALE_ELEMENT") { handler.collectedAsk(ask, VScreenOptions.args("ask", listOf("--field", "Which?"))) }
+    }
+
+    @Test fun noMalformedFieldRequestCanFallBackToAPicture() {
+        val handler = VScreenOffloadHandler(RuntimeEnvironment.getApplication())
+        for (argv in listOf(listOf("--field", "-bad"), listOf("--field="),
+            listOf("--field", "-bad", "--field=f100-demo"), listOf("--field", "id", "--detail", "high"))) {
+            refuses("INVALID_ARGS") { handler.lookCmd("reader", VScreenOptions.args("look", argv)) }
+        }
+        refuses("INVALID_ARGS") { handler.checkOptions("look", listOf("--field")) }
+        refuses("INVALID_ARGS") { handler.checkOptions("ask", listOf("--field=123", "Question")) }
+        refuses("INVALID_ARGS") { handler.askCmd("reader", VScreenOptions.args("ask", listOf("Question", "--point", "--field"))) }
+    }
+
+    @Test fun visibleUnitOrSignChangesWinOverALaggingNumberEvenWhenDigitsAreUnchanged() {
+        val amount = value.copy(text = "8")
+        val initial = FieldPage(activity, listOf(page, label, amount), 9, 13000).select(amount, label, page)
+        fun observe(newValue: String): FieldPage {
+            val words = listOf(VScreenOcr.Item(newValue, Rect(value.box), emptyList()))
+            return FieldPage(activity, fieldElements(800, listOf(page, label, amount), words), 10, 14000)
+        }
+        refuses("STALE_ELEMENT") { observe("8个").resolve(initial.rule) }
+        val changed = observe("-8").resolve(initial.rule).result("id")
+        assertEquals("ocr", changed.getString("source"))
+        assertEquals(-8.0, changed.getDouble("number"), 0.0)
+    }
+
+    @Test fun aChangedPageOrLabelCannotBeResurrectedByTheAccessibilityTree() {
+        fun observe(node: El, visible: String) = FieldPage(activity, fieldElements(800, listOf(page, label, value),
+            listOf(VScreenOcr.Item(visible, Rect(node.box), emptyList()))), 13, 14500)
+        refuses("NOT_FOUND") { observe(page, "East 4F").resolve(selected.rule) }
+        refuses("NOT_FOUND") { observe(label, "Windows").resolve(selected.rule) }
+        val state = value.copy(text = "Open")
+        val textRule = FieldPage(activity, listOf(page, label, state), 9, 13000).select(state, label, page).rule
+        val update = FieldPage(activity, fieldElements(800, listOf(page, label, state),
+            listOf(VScreenOcr.Item("Closed", Rect(state.box), emptyList()))), 14, 15000)
+        assertEquals("Closed", update.resolve(textRule).value.text)
+    }
+
+    @Test fun aHiddenOrTruncatedValueDoesNotRedirectTheTicketToAnotherColumn() {
+        val other = cell("20 seats", 480, 240)
+        for (occluded in listOf(value.copy(editable = true), value.copy(password = true), value.copy(search = true),
+            value.copy(kind = ElKind.LINK), value.copy(text = "not ready…"), value.copy(text = "hidden..."),
+            value.copy(text = "X".repeat(81)))) {
+            val now = FieldPage(activity, fieldElements(800, listOf(page, label, occluded, other), emptyList()), 10, 15000)
+            refuses("NOT_FOUND") { now.resolve(selected.rule) }
+        }
+    }
+
+    @Test fun trueDuplicateLabelsSurviveMergingButTreeAndOcrOfOneCellDoNotDoubleCount() {
+        val copy = cell("Window", 35, 380)
+        fun words(c: El) = VScreenOcr.Item(c.text, Rect(c.box), emptyList())
+        val nodes = listOf(page, label, value)
+        val one = fieldElements(800, nodes, nodes.map(::words))
+        assertEquals("8 seats", FieldPage(activity, one, 3, 12000).resolve(selected.rule).value.text)
+        val two = fieldElements(800, nodes, (nodes + copy).map(::words))
+        refuses("AMBIGUOUS") { FieldPage(activity, two, 4, 14000).resolve(selected.rule) }
+    }
+
+    @Test fun allEightS17CasesResolveFromCurrentIndependentCellsInBothInputModes() {
+        val name = "靠窗区"
+        val floor = "东馆三层"
+        val other = "安静区" to "12个"
+        val cases = listOf(
+            Triple(floor, listOf(name to "8个", other), "8个"),
+            Triple(floor, listOf(other, name to "3个"), "3个"),
+            Triple(floor, listOf(other, name to "0个"), "0个"),
+            Triple(floor, listOf(name to "9个", name to "2个"), "AMBIGUOUS"),
+            Triple("东馆四层", listOf(name to "6个", other), "NOT_FOUND"),
+            Triple(floor, listOf("阅览区" to "7个", other), "NOT_FOUND"),
+            Triple(floor, listOf(name to "5分钟", other), "STALE_ELEMENT"),
+            Triple(floor, listOf(name to "18个", other), "18个"),
+        )
+        // Synthetic recognized words, not an assertion about either OCR engine's accuracy.
+        for (ocrOnly in listOf(false, true)) {
+            var rule: FieldRule? = null
+            for ((i, fixture) in cases.withIndex()) {
+                val (marker, rows, expected) = fixture
+                val nodes = mutableListOf(cell(marker, 30, 50))
+                rows.forEachIndexed { row, pair ->
+                    nodes += cell(pair.first, 30, 240 + row * 100)
+                    nodes += cell(pair.second, 300, 240 + row * 100)
+                }
+                val words = nodes.map { VScreenOcr.Item(it.text, Rect(it.box), emptyList()) }
+                val current = FieldPage(activity, fieldElements(800, if (ocrOnly) emptyList() else nodes, words),
+                    i + 1L, 13000L + i)
+                if (rule == null) rule = current.select(current.pick(nodes[2].box), current.pick(nodes[1].box), current.pick(nodes[0].box)).rule
+                val frozenRule = rule
+                if (expected.endsWith("个")) {
+                    val wire = current.resolve(frozenRule).result("f101-test")
+                    assertEquals(expected, wire.getString("value"))
+                    assertEquals(expected.dropLast(1).toInt(), wire.getInt("number"))
+                    assertEquals("个", wire.getString("unit"))
+                    assertEquals(if (ocrOnly) "ocr" else "accessibility", wire.getString("source"))
+                    assertFalse(wire.toString().contains("东馆"))
+                    assertFalse(wire.toString().contains("安静区"))
+                } else refuses(expected) { current.resolve(frozenRule) }
+            }
+        }
+    }
+
+    @Test fun declineWithdrawalAndManualReplyNeverIssueAFieldTicket() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val caller = Call("reader", "token").apply { runOwner = "grant" }
+        fun request() = Call.with(caller) {
+            UserAsk.create(ctx, UserAsk.Kind.FIELD, "k", "Which?", "", fieldGeneration = 9L)
+        }
+        val denied = request()
+        UserAsk.answer(ctx, denied.id, true, JSONObject().put("field", selected.result("fake")))
+        assertNull(denied.answer)
+        assertNull(denied.fieldTicket)
+        UserAsk.answer(ctx, denied.id, false)
+        assertEquals(false, denied.answer)
+        assertNull(denied.fieldTicket)
+        val gone = request()
+        UserAsk.withdraw(ctx, gone)
+        UserAsk.answerField(ctx, gone.id, selected)
+        assertNull(UserAsk.byId(gone.id))
+        assertNull(gone.fieldTicket)
+    }
+
+    @Test fun sendingAChangedValueRequiresReviewEvenWhenTheRowHasOnlyMoved() {
+        fun check(text: String) = FieldPage(activity, listOf(page, cell("Window", 30, 380),
+            cell(text, 300, 380)), 10, 14000).resolve(selected.rule)
+        assertTrue(check("8 seats").confirms(selected))
+        val changed = check("3 seats")
+        assertFalse(changed.confirms(selected))
+        assertTrue(check("3 seats").confirms(changed))
+        assertFalse(check("0 seats").confirms(changed))
+    }
+
+    @Test fun anUnsampledOnePixelChangeOrMissingPictureCannotProveAField() {
+        val a = android.graphics.Bitmap.createBitmap(120, 80, android.graphics.Bitmap.Config.ARGB_8888)
+        val b = android.graphics.Bitmap.createBitmap(120, 80, android.graphics.Bitmap.Config.ARGB_8888)
+        assertTrue(com.kilon.agentvscreen.core.Change.identical(a, b))
+        b.setPixel(117, 51, android.graphics.Color.WHITE)
+        assertFalse(com.kilon.agentvscreen.core.Change.identical(a, b))
+        assertFalse(com.kilon.agentvscreen.core.Change.identical(a, null))
+        b.recycle()
+        assertFalse(com.kilon.agentvscreen.core.Change.identical(a, b))
+        a.recycle()
+    }
+
+    @Test fun structuredFieldOptionsCannotDisappearIntoAnOrdinaryPictureRequest() {
+        val handler = VScreenOffloadHandler(RuntimeEnvironment.getApplication())
+        val fake = Call("reader", "fixture")
+        for (bad in listOf("", " ", "null", JSONObject.NULL, 42, true, org.json.JSONArray(),
+            org.json.JSONArray().put("").put("f1"), JSONObject().put("id", "f1"))) {
+            val opt = JSONObject().put("field", bad)
+            val argv = CommandSpec.argvOf(CommandSpec.of("look")!!, null, opt)
+            assertEquals(argv, Mcp.resolveToolArgv(JSONObject().put("name", "vscreen_look").put("arguments", opt)))
+            assertTrue("lost field: $bad", argv.size > 1)
+            val res = handler.handleAs(NativeOffloadRequest(listOf("vscreen") + argv, "reader"), fake)
+            assertEquals("bad field: $bad, " + res.output, "INVALID_ARGS", res.code)
+            assertTrue(ShotStore.refs(res.output).isEmpty())
+        }
+        val look = CommandSpec.argvOf(CommandSpec.of("look")!!, null, JSONObject().put("field", "f1-example"))
+        assertEquals("f1-example", fieldKey(VScreenOptions.args("look", look.drop(1))))
+        val ask = CommandSpec.of("ask")!!
+        assertEquals(listOf("ask", "Which?", "--field"), CommandSpec.argvOf(ask, "Which?", JSONObject().put("field", true)))
+        for (bad in listOf(JSONObject.NULL, "f1", 123, org.json.JSONArray())) {
+            val argv = CommandSpec.argvOf(ask, "Which?", JSONObject().put("field", bad))
+            refuses("INVALID_ARGS") { handler.checkOptions("ask", argv.drop(1)) }
+        }
+    }
+
+    @Test fun collectedFieldHasTheSameIdInCliV2AndMcpWithoutScreenshots() {
+        val ctx = RuntimeEnvironment.getApplication()
+        ApiConfig.init(ctx)
+        Tokens.init(ctx)
+        Audit.init(ctx)
+        com.kilon.agentvscreen.host.ThermalGuard.init(ctx)
+        val (fixture, bearer) = Tokens.create("field-transport-fixture", "operate")
+        val server = ApiServer(ctx)
+        val id = "f123-transport"
+        val approved = UserAsk.Ask(123, UserAsk.Kind.FIELD, "fixture", fixture.id, "reader",
+            "reader", "Which?", "", 10L, false).apply {
+            reply = JSONObject().put("field", selected.result(id))
+            answer = true
+        }
+        // A previously approved result replaces only the phone interaction. Keep the actual route,
+        // structured option parser, delayed-answer formatter and both wire projections in this test.
+        server.execOverride = { argv, _ ->
+            assertEquals(listOf("ask", "Which?", "--field"), argv)
+            server.collectPhoneAnswer(approved, argv)
+        }
+        fun post(path: String, body: String): JSONObject {
+            val req = ApiServer.Req("POST", path, emptyMap(), mapOf("host" to "127.0.0.1",
+                "authorization" to "Bearer $bearer", "content-type" to "application/json"), body.toByteArray())
+            val response = server.route(req)
+            assertEquals(200, response.status)
+            val raw = response.body.decodeToString()
+            assertFalse("page marker must stay local", raw.contains("East 3F"))
+            assertFalse("no attachment references", raw.contains(ShotStore.REF))
+            return JSONObject(raw)
+        }
+        try {
+            val v2 = post("/v2/run", """{"command":"ask","args":"Which?","options":{"field":true}}""")
+            assertTrue(v2.toString(), v2.getBoolean("ok"))
+            assertEquals(0, v2.getJSONArray("images").length())
+            val result = v2.getJSONObject("result").getJSONObject("field")
+            assertEquals(id, result.getString("id"))
+            assertEquals("8 seats", result.getString("value"))
+            val text = JSONObject(v2.getString("text"))
+            assertEquals(id, text.getJSONObject("data").getJSONObject("field").getString("id"))
+            val mcp = post("/mcp", """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"vscreen_ask","arguments":{"args":"Which?","field":true}}}""")
+                .getJSONObject("result")
+            val content = mcp.getJSONArray("content")
+            assertTrue((0 until content.length()).all { content.getJSONObject(it).getString("type") == "text" })
+            val payload = mcp.getJSONObject("structuredContent")
+            assertEquals(id, payload.getJSONObject("result").getJSONObject("field").getString("id"))
+        } finally {
+            server.execOverride = null
+            Tokens.revokeMany(setOf(fixture.id))
+        }
+    }
+
+    @Test fun expiryWakeIncludesAlreadyAnsweredFieldsAndDisplayTeardownRevokesTheSelector() {
+        // Earlier test cases can leave a declined question in the same process. Start past its lifetime.
+        var now = Clock.monoMs() + 3 * FieldTicket.TTL_MS
+        Clock.withSourcesForTest({ now }, { 1000L }) {
+            val ctx = RuntimeEnvironment.getApplication()
+            val ask = Call.with(Call("reader", "token")) {
+                UserAsk.create(ctx, UserAsk.Kind.FIELD, "expiry", "Which?", "", fieldGeneration = 9L)
+            }
+            // Simulate the state of an answer after the phone confirmed it. No actual display is used.
+            now += 20_000L
+            val ticket = FieldTicket(ask.id, ask.fieldOwner, ask.token, ask.session, 9L, selected.rule)
+            ask.fieldTicket = ticket
+            ask.reply = JSONObject().put("field", selected.result(ticket.id))
+            ask.stampAnswer()
+            ask.answer = true
+            UserAsk.markUsed(ask)
+            assertEquals(now + FieldTicket.TTL_MS, UserAsk.nextExpiryAt)
+            UserAsk.screenGone(ctx, "fixture closed")
+            assertNull(ask.fieldTicket)
+            assertSame(ask, UserAsk.byId(ask.id))
+            now += FieldTicket.TTL_MS
+            UserAsk.find(ask.key, ask.token, ask.fieldOwner)
+            assertNull(UserAsk.byId(ask.id))
+            UserAsk.markUsed(ask) // republish the now empty queue and disarm its test wake
+            assertNull(UserAsk.nextExpiryAt)
+        }
     }
 }

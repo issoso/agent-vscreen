@@ -49,12 +49,12 @@ internal fun VScreenOffloadHandler.askCmd(sid: String?, args: OffloadArgs): Nati
     val key = "ask:$session:${kind.key}:$question:${choose?.joinToString("|").orEmpty()}"
 
     // The same question again: the answer given meanwhile, or keep waiting on the one already on the phone.
-    val owner = if (kind == UserAsk.Kind.FIELD) call?.runOwner ?: fieldChanged() else null
-    val old = UserAsk.find(key, call?.tokenId ?: "main", owner)?.takeIf { it.kind == kind }
+    val owner = if (kind == UserAsk.Kind.FIELD) call?.takeIf { it.session == session }?.runOwner ?: fieldChanged() else null
+    val old = UserAsk.find(key, call?.tokenId ?: "main", owner)?.takeIf { it.kind == kind && it.session == session }
     val d = BackgroundOperation.previewDisplayFor(session)
     val ask = if (old != null && (old.answer != null || old.live)) old else {
         val fieldGeneration = if (kind == UserAsk.Kind.FIELD) {
-            if (call == null || call.session != session || d == null)
+            if (d == null)
                 throw ActionError("NO_SCREEN", tr(S.vscreen_ask_point_area_are_answered_on))
             BackgroundOperation.requireNotParked(session)
             d.generation

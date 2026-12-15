@@ -22,17 +22,19 @@ internal class FieldCapture(
         if (page.activity != checkedActivity(d, sid)) fieldChanged()
         d.catchUp()
         if (fieldDisplay(sid, generation) !== d) fieldChanged()
-        val latest = d.latestFrame() ?: fieldChanged()
-        if (latest !== frame && listOf(match.page, match.label, match.value).any {
-                !Change.same(frame, latest, Change.Level.TINY, region = it.box)
-            }) fieldChanged()
+        // The entire observation must remain valid: a new duplicate label elsewhere matters
+        // even if every pixel in the original three boxes is unchanged.
+        if (match.frameVersion != page.version || !Change.identical(frame, d.latestFrame()) ||
+            d.hasPendingFrame || fieldDisplay(sid, generation) !== d) fieldChanged()
     }
 }
 
 private fun fieldDisplay(sid: String, generation: Long): VScreenDisplay {
     val d = BackgroundOperation.previewDisplayFor(sid) ?: fieldChanged()
     val state = BackgroundOperation.state.value
-    if (d.displayId <= 0 || d.generation != generation || d.parked || state.powerSaving || state.userStopped) fieldChanged()
+    if (d.displayId <= 0 || d.generation != generation || state.displayId != d.displayId ||
+        state.generation != generation || d.parked || state.powerSaving || state.userStopped ||
+        com.kilon.agentvscreen.host.ThermalGuard.ocrPaused) fieldChanged()
     return d
 }
 
@@ -53,7 +55,7 @@ internal fun VScreenOffloadHandler.captureField(sid: String, generation: Long): 
     if (snap.staleNote != null || before != snap.activity || before != checkedActivity(d, sid) ||
         fieldDisplay(sid, generation) !== d) fieldChanged()
     val latest = d.latestFrame() ?: fieldChanged()
-    if (frame !== latest && !Change.same(frame, latest, Change.Level.SETTLED)) fieldChanged()
+    if (!Change.identical(frame, latest) || d.hasPendingFrame) fieldChanged()
     return FieldCapture(frame, FieldPage(before, snap.els, snap.version, Clock.wallMs()), generation)
 }
 
@@ -62,7 +64,7 @@ internal fun fieldKey(args: OffloadArgs): String {
     val pictureOptions = CommandSpec.of("look")!!.allOpts.any {
         it.name != "field" && (args.get(it.name) != null || args.hasFlag(it.name))
     }
-    if (key.isNullOrBlank() || args.positional.isNotEmpty() || pictureOptions)
+    if (args.hasFlag("field") || key.isNullOrBlank() || args.positional.isNotEmpty() || pictureOptions)
         throw ActionError("INVALID_ARGS", tr(S.field_usage))
     return key
 }
@@ -76,11 +78,14 @@ internal fun VScreenOffloadHandler.readField(sid: String?, args: OffloadArgs): N
     val session = sid ?: fieldChanged()
     val generation = question.fieldGeneration ?: fieldChanged()
     ticket.requireRule(key, call, session, generation)
+    fieldDisplay(session, generation)
     return BackgroundOperation.agentAction(session, generation, isRead = true, describe = tr(S.field_read)) { d ->
         val rule = ticket.requireRule(key, call, session, d.generation)
         val captured = captureField(session, d.generation)
         val match = captured.page.resolve(rule)
         captured.verify(session, match)
+        if (call.cancelled) throw ActionError("CANCELLED", tr(S.mcp_tasks_task_cancelled))
+        if (question.fieldTicket !== ticket) fieldChanged()
         ticket.requireRule(key, call, session, d.generation)
         ok(args, JSONObject().put("field", match.result(key)))
     }

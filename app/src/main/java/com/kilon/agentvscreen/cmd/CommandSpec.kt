@@ -487,6 +487,18 @@ internal object CommandSpec {
         }
         if (options != null) for (o in c.allOpts) {
             val k = listOf(o.name, o.name.replace('-', '_')).firstOrNull { options.has(it) } ?: continue
+            // Losing a malformed field option changes the action: bare look requests a picture,
+            // and bare ask opens a point picker. Pass invalid values to normal option validation.
+            if (o.name == "field" && (c.name == "ask" || c.name == "look")) {
+                val input = options.opt(k)
+                when {
+                    c.name == "look" -> out += "--field=" + (input as? String)
+                        ?.takeUnless { it.isBlank() || it == "null" || it.startsWith("-") }.orEmpty()
+                    input == true || (input is String && input.equals("true", true)) -> out += "--field"
+                    input != false && !(input is String && input.equals("false", true)) -> out += "--field="
+                }
+                continue
+            }
             if (o.kind == Kind.SWITCH) {
                 if (options.optBoolean(k, false)) out += "--${o.name}"
             } else {

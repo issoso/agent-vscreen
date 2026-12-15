@@ -694,7 +694,7 @@ event_hub_queued_for_session_collect_with	agent	已放进会话 {0} 的事件队
 event_hub_unavailable	ui	事件存储暂不可用。	Event storage is unavailable.	イベントの保存領域を利用できません。	El almacenamiento de eventos no está disponible por ahora.
 field_ambiguous	ui	有多个匹配项，请选唯一的标签和结果。	More than one match. Choose a unique label and result.	候補が複数あります。重複のないラベルと結果を選んでください。	Hay varias coincidencias. Elige una etiqueta y un resultado únicos.
 field_changed	ui	页面、格式或会话已变化，或查询已过期。请重新圈选。	The page, format or session changed, or the selection expired. Select again.	画面、形式、セッションが変わったか、選択が期限切れです。選び直してください。	Cambió la página, el formato o la sesión, o caducó la selección. Vuelve a elegir.
-field_consent	ui	发送标签和结果。对方可在本会话的同一副屏上重读此项 10 分钟。	Sends the label and value. The requester can read this field again on this screen in this session for 10 minutes.	ラベルと値を送信します。依頼者は同じセッションと副画面で10分間、この項目を再取得できます。	Se enviarán la etiqueta y el valor. El solicitante podrá consultar este campo en esta pantalla y sesión durante 10 minutos.
+field_consent	ui	发送标签、结果和读取信息，不含图片或页面标识。对方可在本会话的同一副屏上重读此项 10 分钟。	Shares the label, value and reading details, not the image or page marker. The requester can read this field again on this screen in this session for 10 minutes.	ラベル、値、読み取り情報を送信します。画像やページの目印は送りません。依頼者は同じセッションと副画面で10分間、この項目を再取得できます。	Se comparten la etiqueta, el valor y los datos de la lectura, no la imagen ni el identificador de la página. El solicitante podrá consultar este campo en esta pantalla y sesión durante 10 minutos.
 field_label	ui	2/3  已选「{0}」。点同一行左边的标签。	2/3  Selected “{0}”. Tap the label to its left on the same row.	2/3  「{0}」を選択しました。同じ行の左側のラベルをタップします。	2/3  Elegiste «{0}». Toca la etiqueta de la izquierda en la misma fila.
 field_local	ui	圈选结果 · 仅本机预览	Select a result · Local preview	結果を選択 · 端末内のみ	Seleccionar resultado · Vista local
 field_missing	ui	没有找到唯一的结果，请检查页面标识和同行标签。	Cannot find the result. Check the page marker and row label.	結果が見つかりません。ページの目印と行のラベルを確認してください。	No se encontró el resultado. Comprueba el marcador y la etiqueta de la fila.
@@ -702,7 +702,7 @@ field_new_value	ui	结果更新了，请核对新值。	The value changed. Check
 field_notify	ui	请打开副屏，圈选并核对一项结果。	Open the background screen to select and check a result.	副画面を開き、結果を選んで確認してください。	Abre la pantalla secundaria para elegir y comprobar un resultado.
 field_page	ui	3/3  点「{0}」上方能区分页面的文字，如楼层。	3/3  Tap text above “{0}” that identifies the page, such as a floor name.	3/3  「{0}」の上にある、階名などのページを特定する文字をタップします。	3/3  Toca el texto que identifica la página encima de «{0}», como el nombre de la planta.
 field_pick	ui	圈选结果	Select a result	結果を選ぶ	Seleccionar resultado
-field_preview	ui	{0}  ·  {1}  →  {2}	{0}  ·  {1}  →  {2}	{0}  ·  {1}  →  {2}	{0}  ·  {1}  →  {2}
+field_preview	ui	{0}  ·  {1}	{0}  ·  {1}	{0}  ·  {1}	{0}  ·  {1}
 field_read	ui	重新读取	Read again	再取得	Volver a leer
 field_reset	ui	重选	Reset	選び直す	Reiniciar
 field_unavailable	ui	无法安全读取此画面，请回到可读的副屏页面。	Cannot read this picture safely. Return to a readable background page.	この画面を安全に読み取れません。読み取れる副画面に戻ってください。	No se puede leer esta pantalla de forma segura. Vuelve a una página legible.

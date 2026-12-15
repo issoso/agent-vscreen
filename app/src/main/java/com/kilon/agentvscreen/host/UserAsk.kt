@@ -100,12 +100,20 @@ object UserAsk {
     private fun publish() {
         val shown = asks.filter { it.live && it.id != heldId }
         _open.value = shown
-        expiry.at(shown.minOfOrNull { it.openedMonoAt + it.validMs }, Clock.monoMs())
+        val nextOpen = shown.minOfOrNull { it.openedMonoAt + it.validMs }
+        // Answered fields are no longer in the visible queue. Expire their local anchors even
+        // when no other question or command ever arrives.
+        val nextField = asks.asSequence().filter { it.kind == Kind.FIELD && it.answer != null }
+            .minOfOrNull { it.answeredMonoAt + FieldTicket.TTL_MS }
+        expiry.at(listOfNotNull(nextOpen, nextField).minOrNull(), Clock.monoMs())
     }
 
     private fun prune(now: Long) {
-        val gone = asks.filter { !bound(it) && now - it.openedMonoAt > it.validMs && (it.answer == null || now - it.answeredMonoAt > it.validMs) }
-        gone.forEach { a -> a.picture?.delete() }
+        val gone = asks.filter {
+            if (it.kind == Kind.FIELD && it.answer != null) now - it.answeredMonoAt >= FieldTicket.TTL_MS
+            else !bound(it) && now - it.openedMonoAt > it.validMs && (it.answer == null || now - it.answeredMonoAt > it.validMs)
+        }
+        gone.forEach { a -> a.fieldTicket = null; a.picture?.delete() }
         asks.removeAll(gone.toSet())
     }
 
@@ -210,6 +218,8 @@ object UserAsk {
      */
     fun screenGone(ctx: Context?, reason: String) {
         val ended = synchronized(lock) {
+            // An already approved answer can still be collected, but the selector belongs to the old display.
+            asks.filter { it.kind == Kind.FIELD }.forEach { it.fieldTicket = null }
             // The lesson's own question is left to the lesson (Teach.screenClosed: recording becomes a lesson to save,
             // getting ready ends as not shown): what was recorded does not need the screen to be saved.
             asks.filter { it.answer == null && it.kind in setOf(Kind.POINT, Kind.AREA, Kind.FIELD, Kind.TEACH) && !bound(it) }.onEach {

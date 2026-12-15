@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -78,7 +79,7 @@ internal fun FieldPicker(session: String, generation: Long, ask: UserAsk.Ask?, o
                 match = current
                 // A refresh is never a confirmation. If the value changed under a Send tap,
                 // the new result has to be seen and approved first.
-                if (current.value.text != earlier.value.text) problem = tr(S.field_new_value)
+                if (!current.confirms(earlier)) problem = tr(S.field_new_value)
                 else if (action == Read.SEND && ask != null && ask.live) {
                     UserAsk.answerField(context, ask.id, current)
                     if (ask.live) problem = tr(S.field_changed)
@@ -113,9 +114,18 @@ internal fun FieldPicker(session: String, generation: Long, ask: UserAsk.Ask?, o
                 0 -> tr(S.field_value)
                 1 -> tr(S.field_label, picked[0].text)
                 2 -> tr(S.field_page, picked[1].text)
-                else -> tr(S.field_preview, picked[2].text, picked[1].text, picked[0].text)
+                else -> tr(S.field_preview, picked[2].text, picked[1].text)
             }
-            Text(line, color = ink[picked.size % 3], fontSize = 15.sp, modifier = Modifier.horizontalScroll(rememberScrollState()))
+            // Keep the actual value in view after refresh, not clipped behind a long marker or label.
+            if (result != null) {
+                key(result.value.text) {
+                    Column(Modifier.fillMaxWidth().heightIn(max = 104.dp).verticalScroll(rememberScrollState())) {
+                        Text(result.value.text, color = ink.first(), fontSize = 20.sp)
+                        Text(line, color = Color.White, fontSize = 14.sp)
+                    }
+                }
+            } else Text(line, color = ink[picked.size % 3], fontSize = 15.sp,
+                modifier = Modifier.horizontalScroll(rememberScrollState()))
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 val image = captured
                 if (image != null) FieldImage(image, picked, request == null && result == null) { bounds ->
