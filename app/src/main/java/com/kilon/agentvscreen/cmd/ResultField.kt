@@ -123,7 +123,7 @@ internal class FieldPage(
         if (!marker.fromA11y || !marker.plain || !target.fromA11y || !target.clickable ||
             target.checked != null || target.privateField || Rect.intersects(marker.box, target.box) ||
             excluded.any { Rect.intersects(it, target.box) })
-            throw ActionError("UNSAFE_STEP", tr(S.local_query_not_a_button))
+            throw QueryRefusal("UNSAFE_STEP", tr(S.local_query_not_a_button))
         return target
     }
 

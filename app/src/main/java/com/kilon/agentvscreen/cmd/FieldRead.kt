@@ -71,7 +71,7 @@ internal fun VScreenOffloadHandler.captureField(sid: String, generation: Long, o
     val d = fieldDisplay(sid, generation)
     val before = checkedActivity(d, sid)
     if (onlyPackage != null && before.substringBefore('/') != onlyPackage)
-        throw ActionError("APP_CHANGED", tr(S.local_query_wrong_page))
+        throw QueryRefusal("APP_CHANGED", tr(S.local_query_wrong_page))
     d.catchUp()
     val snap = snapshot(d, fields = true)
     val frame = snap.frame ?: throw ActionError("NO_FRAME", tr(S.field_unavailable))
@@ -116,6 +116,9 @@ internal fun VScreenOffloadHandler.readField(sid: String?, args: OffloadArgs): N
 
 /** Data shown only in the phone UI. A saved query never issues an alpha1 ticket. */
 internal data class QueryReading(val label: String, val value: String, val checkedAt: Long, val source: String)
+
+/** A refusal for the local dialog, never a public command or wire-level result code. */
+internal class QueryRefusal(val code: String, message: String) : RuntimeException(message)
 internal sealed interface QueryRun {
     data class Read(val value: QueryReading, val dispatched: Int) : QueryRun
     data class Halt(val code: String, val step: Int?, val dispatched: Int, val canRepair: Boolean) : QueryRun
@@ -155,7 +158,7 @@ internal object LocalQueryEngine {
                         return@repeat
                     }
                     if (page.activity.substringBefore('/') != pkg)
-                        throw ActionError("APP_CHANGED", tr(S.local_query_wrong_page))
+                        throw QueryRefusal("APP_CHANGED", tr(S.local_query_wrong_page))
                     try {
                         if (page.activity != expected ||
                             (previous != null && previous.activity == expected && page.containsMarker(previous.marker)))
@@ -188,8 +191,10 @@ internal object LocalQueryEngine {
             port.check()
             return QueryRun.Read(QueryReading(output.label, match.value.text, match.checkedAt,
                 if (match.value.fromA11y) "accessibility" else "ocr"), sent)
+        } catch (e: QueryRefusal) {
+            return QueryRun.Halt(e.code, index, sent, locating && index != null && e.code == "UNSAFE_STEP")
         } catch (e: ActionError) {
-            val repair = locating && index != null && e.code in setOf("NOT_FOUND", "AMBIGUOUS", "NOT_AT_START", "UNSAFE_STEP")
+            val repair = locating && index != null && e.code in setOf("NOT_FOUND", "AMBIGUOUS", "NOT_AT_START")
             return QueryRun.Halt(e.code, index, sent, repair)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -200,7 +205,7 @@ internal object LocalQueryEngine {
     }
 }
 
-private fun refuseQuery(code: String, text: Int): Nothing = throw ActionError(code, tr(text))
+private fun refuseQuery(code: String, text: Int): Nothing = throw QueryRefusal(code, tr(text))
 
 /** Only a local foreground dialog calls this function; the shared queue still admits one screen writer. */
 internal fun runLocalQuery(
@@ -273,6 +278,8 @@ internal fun runLocalQuery(
                 }
             }
         }
+    } catch (e: QueryRefusal) {
+        QueryRun.Halt(e.code, null, 0, false)
     } catch (e: ActionError) {
         QueryRun.Halt(e.code, null, 0, false)
     } catch (e: InterruptedException) {

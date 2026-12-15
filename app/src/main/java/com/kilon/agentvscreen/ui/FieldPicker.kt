@@ -35,6 +35,7 @@ import com.kilon.agentvscreen.S
 import com.kilon.agentvscreen.cmd.El
 import com.kilon.agentvscreen.cmd.FieldCapture
 import com.kilon.agentvscreen.cmd.FieldMatch
+import com.kilon.agentvscreen.cmd.QueryRefusal
 import com.kilon.agentvscreen.cmd.VScreenOffloadHandler
 import com.kilon.agentvscreen.cmd.captureField
 import com.kilon.agentvscreen.core.BackgroundOperation.ActionError
@@ -103,7 +104,7 @@ internal fun FieldPicker(
         } catch (e: Exception) {
             captured = null
             reset()
-            problem = (e as? ActionError)?.message ?: tr(S.field_unavailable)
+            problem = (e as? ActionError)?.message ?: (e as? QueryRefusal)?.message ?: tr(S.field_unavailable)
         } finally {
             request = null
         }
