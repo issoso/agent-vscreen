@@ -32,6 +32,8 @@ object Audit {
     fun redact(argv: List<String>): String {
         // 1.2.0-beta2: what was typed is removed everywhere in the command, not only after `type`: the same words
         // usually come back in the step's own `until text:…` and in --stop.
+        if (argv.firstOrNull() == "look" && argv.any { it == "--field" || it.startsWith("--field=") })
+            return "look --field <id>"
         val typed = argv.flatMap { a -> TYPE.findAll(a).map { it.groupValues[4].trim() } }.filter { it.isNotEmpty() }.distinct().sortedByDescending { it.length }
         return argv.joinToString(" ") { a ->
             var r = TYPE.replace(a) { m -> "${m.groupValues[1]}${m.groupValues[2]}${m.groupValues[3]} <${m.groupValues[4].trim().length} chars>" }

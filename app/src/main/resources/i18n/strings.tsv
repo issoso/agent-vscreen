@@ -692,6 +692,22 @@ detector_unavailable	ui	不可用	Unavailable	利用不可	No disponible
 event_hub_and_broadcast_to	agent	，并广播给 {0}	 and broadcast to {0}
 event_hub_queued_for_session_collect_with	agent	已放进会话 {0} 的事件队列（vscreen events 取）	Queued for session {0} (collect with vscreen events)
 event_hub_unavailable	ui	事件存储暂不可用。	Event storage is unavailable.	イベントの保存領域を利用できません。	El almacenamiento de eventos no está disponible por ahora.
+field_ambiguous	ui	有多个匹配项，请选唯一的标签和结果。	More than one match. Choose a unique label and result.	候補が複数あります。重複のないラベルと結果を選んでください。	Hay varias coincidencias. Elige una etiqueta y un resultado únicos.
+field_changed	ui	页面、格式或会话已变化，或查询已过期。请重新圈选。	The page, format or session changed, or the selection expired. Select again.	画面、形式、セッションが変わったか、選択が期限切れです。選び直してください。	Cambió la página, el formato o la sesión, o caducó la selección. Vuelve a elegir.
+field_consent	ui	发送标签和结果。对方可在本会话的同一副屏上重读此项 10 分钟。	Sends the label and value. The requester can read this field again on this screen in this session for 10 minutes.	ラベルと値を送信します。依頼者は同じセッションと副画面で10分間、この項目を再取得できます。	Se enviarán la etiqueta y el valor. El solicitante podrá consultar este campo en esta pantalla y sesión durante 10 minutos.
+field_label	ui	2/3  已选「{0}」。点同一行左边的标签。	2/3  Selected “{0}”. Tap the label to its left on the same row.	2/3  「{0}」を選択しました。同じ行の左側のラベルをタップします。	2/3  Elegiste «{0}». Toca la etiqueta de la izquierda en la misma fila.
+field_local	ui	圈选结果 · 仅本机预览	Select a result · Local preview	結果を選択 · 端末内のみ	Seleccionar resultado · Vista local
+field_missing	ui	没有找到唯一的结果，请检查页面标识和同行标签。	Cannot find the result. Check the page marker and row label.	結果が見つかりません。ページの目印と行のラベルを確認してください。	No se encontró el resultado. Comprueba el marcador y la etiqueta de la fila.
+field_new_value	ui	结果更新了，请核对新值。	The value changed. Check the new value.	値が変わりました。新しい値を確認してください。	El valor ha cambiado. Comprueba el nuevo valor.
+field_notify	ui	请打开副屏，圈选并核对一项结果。	Open the background screen to select and check a result.	副画面を開き、結果を選んで確認してください。	Abre la pantalla secundaria para elegir y comprobar un resultado.
+field_page	ui	3/3  点「{0}」上方能区分页面的文字，如楼层。	3/3  Tap text above “{0}” that identifies the page, such as a floor name.	3/3  「{0}」の上にある、階名などのページを特定する文字をタップします。	3/3  Toca el texto que identifica la página encima de «{0}», como el nombre de la planta.
+field_pick	ui	圈选结果	Select a result	結果を選ぶ	Seleccionar resultado
+field_preview	ui	{0}  ·  {1}  →  {2}	{0}  ·  {1}  →  {2}	{0}  ·  {1}  →  {2}	{0}  ·  {1}  →  {2}
+field_read	ui	重新读取	Read again	再取得	Volver a leer
+field_reset	ui	重选	Reset	選び直す	Reiniciar
+field_unavailable	ui	无法安全读取此画面，请回到可读的副屏页面。	Cannot read this picture safely. Return to a readable background page.	この画面を安全に読み取れません。読み取れる副画面に戻ってください。	No se puede leer esta pantalla de forma segura. Vuelve a una página legible.
+field_usage	agent	look --field <编号> 单独使用，不能与截图或回放参数组合。	Use look --field <id> alone, without picture or replay options.
+field_value	ui	1/3  在定格画面上点选或框住一个结果。	1/3  Tap or box one result on this frozen picture.	1/3  静止画の結果を一つタップするか、枠で囲みます。	1/3  Toca o encuadra un resultado en la imagen fija.
 fullscreen_activity_background_screen	ui	后台副屏	Background screen	バックグラウンド画面	Pantalla en segundo plano
 fullscreen_activity_background_screen_closed_cannot_record	ui	副屏已关闭，无法重新录制	Background screen closed; cannot record again	バックグラウンド画面が閉じているため再記録できません	Pantalla en segundo plano cerrada; no se puede volver a grabar
 fullscreen_activity_close_screen	ui	关闭副屏	Close screen	画面を閉じる	Cerrar pantalla
@@ -2106,13 +2122,13 @@ vscreen_args_is_too_small_allowed	agent	--{0} {1} 太小（可用 {2}–{3}）	-
 vscreen_args_write_a_duration_as_500ms	agent	时长写成 500ms / 5s / 30m / 2h（不带单位就是毫秒）：{0}	write a duration as 500ms / 5s / 30m / 2h (no unit means milliseconds): {0}
 vscreen_args_write_as_x1_y1_x2	agent	{0} 写成 x1,y1,x2,y2（收到 {1}）	write {0} as x1,y1,x2,y2 (got {1})
 vscreen_ask_a_question_has_at_most	agent	问题最多 200 字	a question has at most 200 characters
-vscreen_ask_ask_question_point_area_choose	agent	ask "问题" [--point|--area|--choose "甲|乙"|--text]	ask "question" [--point|--area|--choose "A|B"|--text]
+vscreen_ask_ask_question_point_area_choose	agent	ask "问题" [--point|--area|--field|--choose "甲|乙"|--text]	ask "question" [--point|--area|--field|--choose "A|B"|--text]
 vscreen_ask_choose_takes_2_to_8	agent	--choose 给 2 到 8 个选项，用 | 隔开	--choose takes 2 to 8 options separated by |
 vscreen_ask_from_session	agent	来自会话 {0}	from session {0}
 vscreen_ask_holding	agent	，框里有 	, holding 
 vscreen_ask_no_element_list_yet_look	agent	（还没有元素列表：act 看一眼就能对上编号）	 (no element list yet: look with act to match numbers)
 vscreen_ask_on	agent	，在 #{0}「{1}」上	, on #{0} "{1}"
-vscreen_ask_point_area_are_answered_on	agent	--point / --area 要在副屏的画面上回答，现在没有副屏：先 launch，或改用 --choose / --text	--point / --area are answered on the screen's picture and there is no screen: launch first, or use --choose / --text
+vscreen_ask_point_area_are_answered_on	agent	--point / --area / --field 要在副屏的画面上回答，现在没有副屏：先 launch，或改用 --choose / --text	--point / --area / --field are answered on the screen's picture and there is no screen: launch first, or use --choose / --text
 vscreen_ask_the_background_screen_was_closed	agent	副屏已经关闭（{0}），这个要在副屏上回答的问题结束了：{1}	The background screen was closed ({0}), so this question about it ended: {1}
 vscreen_ask_the_caller_went_away_the	agent	调用方断开了，问题已从手机上撤下	The caller went away; the question was taken off the phone
 vscreen_ask_the_question_is_on_the	agent	问题已显示在手机上，等用户回答	The question is on the phone; waiting for the user
@@ -2125,7 +2141,7 @@ vscreen_ask_the_user_chose_not_to	agent	用户选择不回答：{0}	The user cho
 vscreen_ask_the_user_did_not_answer	agent	用户没有照问的方式回答，说：「{0}」	The user did not answer as asked and said: "{0}"
 vscreen_ask_the_user_scrolled_the_screen	agent	。用户先滑动了画面才标出来，坐标对的是现在的画面，不是你提问时那一屏	. The user scrolled the screen before marking it: the point is on the screen now, not the one you asked about
 vscreen_ask_the_user_tapped	agent	用户点了 ({0}, {1})	The user tapped ({0}, {1})
-vscreen_ask_use_only_one_of_point	agent	--point / --area / --choose / --text 只能选一个	use only one of --point / --area / --choose / --text
+vscreen_ask_use_only_one_of_point	agent	--point / --area / --field / --choose / --text 只能选一个	use only one of --point / --area / --field / --choose / --text
 vscreen_awake_attempted_to_wake_the_main	agent	已尝试点亮主屏，但 {0} 秒内副屏输入仍未恢复可交互	Attempted to wake the main screen, but virtual display input did not become interactive within {0} s
 vscreen_awake_failed_to_acquire_wake_lock	agent	未能获取亮屏锁点亮主屏	Failed to acquire wake lock to light the main screen
 vscreen_awake_keep_screen_on_is_active	agent	；已开启任务中保持亮屏（{0}）	; keep-screen-on is active ({0})

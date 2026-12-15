@@ -35,6 +35,7 @@ internal fun VScreenOffloadHandler.askCmd(sid: String?, args: OffloadArgs): Nati
     val choose = args.get("choose")?.split('|')?.map { it.trim() }?.filter { it.isNotEmpty() }
     val picked = listOfNotNull(
         UserAsk.Kind.POINT.takeIf { args.hasFlag("point") }, UserAsk.Kind.AREA.takeIf { args.hasFlag("area") },
+        UserAsk.Kind.FIELD.takeIf { args.hasFlag("field") },
         UserAsk.Kind.TEXT.takeIf { args.hasFlag("text") }, UserAsk.Kind.CHOOSE.takeIf { choose != null })
     if (picked.size > 1) throw ActionError("INVALID_ARGS", tr(S.vscreen_ask_use_only_one_of_point))
     val kind = picked.firstOrNull() ?: UserAsk.Kind.POINT
@@ -48,9 +49,16 @@ internal fun VScreenOffloadHandler.askCmd(sid: String?, args: OffloadArgs): Nati
     val key = "ask:$session:${kind.key}:$question:${choose?.joinToString("|").orEmpty()}"
 
     // The same question again: the answer given meanwhile, or keep waiting on the one already on the phone.
-    val old = UserAsk.find(key, call?.tokenId ?: "main")?.takeIf { it.kind == kind }
+    val owner = if (kind == UserAsk.Kind.FIELD) call?.runOwner ?: fieldChanged() else null
+    val old = UserAsk.find(key, call?.tokenId ?: "main", owner)?.takeIf { it.kind == kind }
     val d = BackgroundOperation.previewDisplayFor(session)
     val ask = if (old != null && (old.answer != null || old.live)) old else {
+        val fieldGeneration = if (kind == UserAsk.Kind.FIELD) {
+            if (call == null || call.session != session || d == null)
+                throw ActionError("NO_SCREEN", tr(S.vscreen_ask_point_area_are_answered_on))
+            BackgroundOperation.requireNotParked(session)
+            d.generation
+        } else null
         var pic: File? = null; var w = 0; var h = 0
         if (kind == UserAsk.Kind.POINT || kind == UserAsk.Kind.AREA) {
             val disp = d ?: throw ActionError("NO_SCREEN", tr(S.vscreen_ask_point_area_are_answered_on))
@@ -60,7 +68,7 @@ internal fun VScreenOffloadHandler.askCmd(sid: String?, args: OffloadArgs): Nati
             w = disp.width; h = disp.height
             pic = savePicture(frame)
         }
-        UserAsk.create(context, kind, key, question, tr(S.vscreen_ask_from_session, session), options = choose.orEmpty(), picture = pic, screenW = w, screenH = h)
+        UserAsk.create(context, kind, key, question, tr(S.vscreen_ask_from_session, session), options = choose.orEmpty(), picture = pic, screenW = w, screenH = h, fieldGeneration = fieldGeneration)
     }
     if (ask.answer == null) {
         call?.report(tr(S.vscreen_ask_the_question_is_on_the))
@@ -95,6 +103,10 @@ internal fun VScreenOffloadHandler.collectedAsk(ask: UserAsk.Ask, args: OffloadA
     val d = BackgroundOperation.previewDisplayFor(session)
     val reply = ask.reply ?: JSONObject()
     feedbackOf(reply)?.let { throw it }
+    if (kind == UserAsk.Kind.FIELD) {
+        val field = reply.optJSONObject("field") ?: fieldChanged()
+        return ok(args, JSONObject().put("field", field))
+    }
     val els = synchronized(VScreenOffloadHandler.lastElements) { VScreenOffloadHandler.lastElements[session] }
         ?.takeIf { d != null && it.generation == d.generation }?.list.orEmpty()
     fun el(e: El) = JSONObject().put("n", e.n).put("text", e.text).put("x", e.box.centerX()).put("y", e.box.centerY())

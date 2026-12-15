@@ -203,7 +203,7 @@ internal fun timeHintPart(sinceLastMs: Long?): String {
 // ── elements ─────────────────────────────────────────────────────────
 
 /** The accessibility side of the elements (no OCR): what nodes say, where, and what can be done with them (n = 0). */
-internal fun a11yRaw(d: VScreenDisplay): List<El> {
+internal fun a11yRaw(d: VScreenDisplay, keepCells: Boolean = false): List<El> {
     val raw = ArrayList<El>()
     val screenArea = d.width.toLong() * d.height
     // 1.1: a clickable container with no words of its own (a list row, a card, a search box drawn by the app) takes the
@@ -227,11 +227,16 @@ internal fun a11yRaw(d: VScreenDisplay): List<El> {
         val start = raw.size
         val nextToolbar = inToolbar || (node.className?.let { it.contains("Toolbar", ignoreCase = true) || it.contains("ActionBar", ignoreCase = true) } == true)
         node.children.forEach { walk(it, nextToolbar) }
+        if (keepCells && inside && n.isPassword) {
+            // Retain the bounds even when a password node exposes no text or editable flag.
+            raw += El(0, "", b, true, password = true, kind = ElKind.NO_TEXT)
+            return
+        }
         if (!inside || !(text != null || (actionable && !big) || n.isEditable)) return
         var words: Pair<ElKind, String>? = text?.let { tidy(it) }
         var absorbedInner = false
         var absorbedBoxes: List<Rect> = emptyList()
-        if (words == null && !n.isEditable && (n.isClickable || n.isCheckable)) {
+        if (!keepCells && words == null && !n.isEditable && (n.isClickable || n.isCheckable)) {
             // Plain words drawn inside this tappable node (not inside a tappable child of it).
             val inner = (start until raw.size).filter { i -> raw[i].let { it.plain && !it.placeholder && b.contains(it.box.centerX(), it.box.centerY()) } }
             if (inner.isNotEmpty()) {
@@ -483,7 +488,7 @@ private val snapPool = java.util.concurrent.Executors.newCachedThreadPool { r ->
  *  - The accessibility walk and the foreground lookup run in parallel with the OCR.
  *  - If the picture changed while it was being read (a page still fading in), it is read once more.
  */
-internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 100L): Snap {
+internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 100L, fields: Boolean = false): Snap {
     VScreenPerception.ensure(d)
     var attempt = 0
     while (true) {
@@ -492,17 +497,18 @@ internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 1
         d.awaitFrameAfter(t0, freshMs)
         val fv = d.latestWithVersion()
         val frameEpochMs = System.currentTimeMillis()
-        val a11yF = snapPool.submit<List<El>> { runCatching { a11yRaw(d) }.getOrDefault(emptyList()) }
+        val a11yF = snapPool.submit<List<El>> { runCatching { a11yRaw(d, keepCells = fields) }.getOrDefault(emptyList()) }
         val actF = snapPool.submit<String?> { runCatching { VScreenShell.topActivity(d.displayId) }.getOrNull() }
         // 2.0.0-beta8 (D): the optional detector runs concurrently with OCR on the shared non-spinning ORT thread pool.
-        val iconsF = if (fv != null && com.kilon.agentvscreen.core.VScreenDetector.active())
+        val iconsF = if (!fields && fv != null && com.kilon.agentvscreen.core.VScreenDetector.active())
             snapPool.submit<List<Rect>?> { runCatching { com.kilon.agentvscreen.core.VScreenDetector.detectFrame(d.displayId, fv.first, fv.second)?.map { it.box } }.getOrNull() } else null
         var reused = false
         var problem: String? = null
         var fellBack: String? = null
         val items: List<VScreenOcr.Item>? = if (fv == null) null else {
-            VScreenPerception.readingFor(d.displayId, fv.first, fv.second)?.let { reused = true; it.items }
-                ?: runCatching { VScreenOcr.recognize(d.displayId, fv.first, fv.second, accurate = VScreenOcr.accurateEnabled()) }
+            // Result fields need the exact frame, even for a one-digit change below the page threshold.
+            (if (fields) null else VScreenPerception.readingFor(d.displayId, fv.first, fv.second))?.let { reused = true; it.items }
+                ?: runCatching { VScreenOcr.recognize(d.displayId, fv.first, fv.second, accurate = VScreenOcr.accurateEnabled(), exactFrame = fields) }
                     .getOrElse { t -> VScreenOcr.Result(emptyList(), d.displayId, fv.second, 0L, "${t.javaClass.simpleName}: ${t.message}") }
                     .also { r -> problem = r.error?.let { e -> VScreenOcr.downLine(e) }; fellBack = r.fallback }
                     .takeIf { it.error == null }?.let { r ->
@@ -524,7 +530,9 @@ internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 1
         val stale = staleFrameNote(d.lastFrameAtMs, t0, SystemClock.elapsedRealtime(),
             com.kilon.agentvscreen.core.VScreenAwake.stateOf(d)?.let { it == android.view.Display.STATE_ON }, d.parked)
         val icons = iconsF?.let { f -> runCatching { f.get(3, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull() }
-        return Snap(fv?.first, fv?.second ?: -1L, items, mergeElements(d, raw, items?.let { VScreenPerception.still(it, mask) }, icons), act, reused, mask,
+        val visible = items?.let { VScreenPerception.still(it, mask) }
+        val elements = if (fields) fieldElements(d.height, raw, visible) else mergeElements(d, raw, visible, icons)
+        return Snap(fv?.first, fv?.second ?: -1L, items, elements, act, reused, mask,
             problem ?: VScreenOcr.downLine(null), fellBack, stale)
     }
 }

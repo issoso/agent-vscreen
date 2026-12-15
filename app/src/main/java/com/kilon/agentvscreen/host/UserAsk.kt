@@ -1,6 +1,8 @@
 package com.kilon.agentvscreen.host
 
 import com.kilon.agentvscreen.core.Clock
+import com.kilon.agentvscreen.cmd.FieldMatch
+import com.kilon.agentvscreen.cmd.FieldTicket
 import com.kilon.agentvscreen.S
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -33,7 +35,7 @@ import java.io.File
  * answer, one wait that stops when the caller goes away. Every answer is written to the audit log.
  */
 object UserAsk {
-    enum class Kind(val key: String) { CONFIRM("confirm"), POINT("point"), AREA("area"), CHOOSE("choose"), TEXT("text"), TEACH("teach");
+    enum class Kind(val key: String) { CONFIRM("confirm"), POINT("point"), AREA("area"), FIELD("field"), CHOOSE("choose"), TEXT("text"), TEACH("teach");
         companion object { fun of(k: String?) = entries.firstOrNull { it.key == k } } }
 
     const val VALID_MS = 10 * 60_000L
@@ -45,7 +47,9 @@ object UserAsk {
               val options: List<String> = emptyList(),
               /** POINT / AREA: the picture the user answers on, and the screen size its pixels stand for. */
               val picture: File? = null, val screenW: Int = 0, val screenH: Int = 0,
-              val validMs: Long = VALID_MS) {
+              val validMs: Long = VALID_MS, internal val fieldGeneration: Long? = null) {
+        internal val fieldOwner = Call.current()?.runOwner ?: token
+        @Volatile internal var fieldTicket: FieldTicket? = null
         internal val openedMonoAt = Clock.monoMs()
         @Volatile internal var answeredMonoAt = 0L
         internal fun remainingMs() = validMs - (Clock.monoMs() - openedMonoAt)
@@ -106,9 +110,10 @@ object UserAsk {
     }
 
     /** The question with [key] of [token] that is still open or answered within its validity. */
-    fun find(key: String, token: String): Ask? = synchronized(lock) {
+    fun find(key: String, token: String, fieldOwner: String? = null): Ask? = synchronized(lock) {
         prune(Clock.monoMs())
-        asks.lastOrNull { it.key == key && it.token == token && !(it.used && !it.reusable) }
+        asks.lastOrNull { it.key == key && it.token == token && !(it.used && !it.reusable) &&
+            (fieldOwner == null || fieldOwner == it.fieldOwner) }
     }
 
     /** Live asks of [kind], held or not. */
@@ -118,12 +123,12 @@ object UserAsk {
 
     /** Put a new question in front of the user. */
     fun create(ctx: Context, kind: Kind, key: String, title: String, detail: String, reusable: Boolean = false,
-               options: List<String> = emptyList(), picture: File? = null, screenW: Int = 0, screenH: Int = 0, validMs: Long = VALID_MS): Ask {
+               options: List<String> = emptyList(), picture: File? = null, screenW: Int = 0, screenH: Int = 0, validMs: Long = VALID_MS, fieldGeneration: Long? = null): Ask {
         val call = Call.current()
         val a = synchronized(lock) {
             prune(Clock.monoMs())
             Ask(++seq, kind, key, call?.tokenId ?: "main", call?.tokenName ?: "main", call?.session ?: "default",
-                title, detail, System.currentTimeMillis(), reusable, options, picture, screenW, screenH, validMs).also { asks += it; publish() }
+                title, detail, System.currentTimeMillis(), reusable, options, picture, screenW, screenH, validMs, fieldGeneration).also { asks += it; publish() }
         }
         post(ctx, a)
         return a
@@ -160,9 +165,28 @@ object UserAsk {
 
     /** The user's answer (notification action, the card in the app, or the answer page). */
     fun answer(ctx: Context, id: Int, allow: Boolean, reply: JSONObject? = null) {
+        finishAnswer(ctx, id, allow, reply, null)
+    }
+
+    internal fun answerField(ctx: Context, id: Int, match: FieldMatch) =
+        finishAnswer(ctx, id, true, null, match)
+
+    private fun finishAnswer(ctx: Context, id: Int, allow: Boolean, reply: JSONObject?, match: FieldMatch?) {
         val a = synchronized(lock) {
             val a = asks.firstOrNull { it.id == id && it.live } ?: return
-            a.reply = reply; a.stampAnswer(); a.answer = allow
+            // Issue the handle only while accepting this exact question, before waking any waiter.
+            if (match != null) {
+                if (a.kind != Kind.FIELD) return
+                val generation = a.fieldGeneration ?: return
+                if (com.kilon.agentvscreen.core.BackgroundOperation.previewDisplayFor(a.session)?.generation != generation) return
+                val ticket = FieldTicket(id, a.fieldOwner, a.token, a.session, generation, match.rule)
+                a.fieldTicket = ticket
+                a.reply = JSONObject().put("field", match.result(ticket.id))
+            } else {
+                if (a.kind == Kind.FIELD && allow && reply?.optString("kind") != "feedback") return
+                a.reply = reply
+            }
+            a.stampAnswer(); a.answer = allow
             publish(); lock.notifyAll(); a
         }
         com.kilon.agentvscreen.cmd.Teach.askEnded(id, if (reply?.optString("kind") == "feedback") tr(S.user_ask_you_answered_in_words) else null)
@@ -188,7 +212,7 @@ object UserAsk {
         val ended = synchronized(lock) {
             // The lesson's own question is left to the lesson (Teach.screenClosed: recording becomes a lesson to save,
             // getting ready ends as not shown): what was recorded does not need the screen to be saved.
-            asks.filter { it.answer == null && it.kind in setOf(Kind.POINT, Kind.AREA, Kind.TEACH) && !bound(it) }.onEach {
+            asks.filter { it.answer == null && it.kind in setOf(Kind.POINT, Kind.AREA, Kind.FIELD, Kind.TEACH) && !bound(it) }.onEach {
                 it.reply = JSONObject().put("ended", reason); it.stampAnswer(); it.answer = false
             }.also { if (it.isNotEmpty()) { publish(); lock.notifyAll() } }
         }
@@ -228,7 +252,7 @@ object UserAsk {
      * (choose, text, confirm) keep their time: the agent may still send them again for the answer.
      */
     fun withdrawSession(ctx: Context, session: String) {
-        val gone = synchronized(lock) { asks.filter { it.session == session && it.answer == null && it.kind in setOf(Kind.TEACH, Kind.POINT, Kind.AREA) } }
+        val gone = synchronized(lock) { asks.filter { it.session == session && it.answer == null && it.kind in setOf(Kind.TEACH, Kind.POINT, Kind.AREA, Kind.FIELD) } }
         gone.forEach { withdraw(ctx, it) }
     }
 
@@ -257,6 +281,7 @@ object UserAsk {
                 val open = PendingIntent.getActivity(ctx, 9000 + a.id % 500, answerIntent(ctx, a.id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT, com.kilon.agentvscreen.ui.MainDisplay.options())
                 val how = when (a.kind) {
                     Kind.POINT -> tr(S.user_ask_open_it_and_tap_the)
+                    Kind.FIELD -> tr(S.field_notify)
                     Kind.AREA -> tr(S.user_ask_open_it_and_drag_a)
                     Kind.CHOOSE -> tr(S.user_ask_open_it_to_choose)
                     Kind.TEACH -> tr(S.user_ask_open_it_and_do_it)

@@ -58,15 +58,21 @@ object Updates {
 
     /** Version order: 1.3.0 > 1.3.0-beta19 > 1.3.0-beta2 > 1.2.9; a leading v is ignored. Pure. */
     fun compare(a: String, b: String): Int {
-        fun parts(v: String): Pair<List<Int>, Int> {
+        fun parts(v: String): Triple<List<Int>, Int, Int> {
             val s = v.trim().removePrefix("v").removePrefix("V")
             val main = s.substringBefore('-').split('.').map { it.filter(Char::isDigit).toIntOrNull() ?: 0 }
-            val pre = s.substringAfter('-', "").let { if (it.isEmpty()) Int.MAX_VALUE else it.filter(Char::isDigit).toIntOrNull() ?: 0 }
-            return main to pre
+            val pre = s.substringAfter('-', "").lowercase()
+            val channel = when {
+                pre.isEmpty() -> 3
+                pre.startsWith("rc") -> 2
+                pre.startsWith("beta") -> 1
+                else -> 0
+            }
+            return Triple(main, channel, pre.filter(Char::isDigit).toIntOrNull() ?: 0)
         }
-        val (ma, pa) = parts(a); val (mb, pb) = parts(b)
+        val (ma, ca, pa) = parts(a); val (mb, cb, pb) = parts(b)
         for (i in 0 until maxOf(ma.size, mb.size)) { val x = ma.getOrElse(i) { 0 }; val y = mb.getOrElse(i) { 0 }; if (x != y) return x.compareTo(y) }
-        return pa.compareTo(pb)
+        return if (ca != cb) ca.compareTo(cb) else pa.compareTo(pb)
     }
 
     /** Releases from the GitHub API answer (drafts left out). Pure. */

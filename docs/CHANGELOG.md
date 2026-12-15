@@ -2,6 +2,11 @@
 
 Full release history follows newest first. See also [GitHub Releases](https://github.com/kilolonion/agent-vscreen/releases) and [中文版本记录](CHANGELOG.zh-CN.md).
 
+## 2.1.0-alpha1 (versionCode 96)
+
+- **Select and recheck a result.** On a frozen background screen, choose a value, its row label and a page marker. Preview locally or approve an `ask --field` request. Use `look --field <id>` in the same session on the same screen for ten minutes. Missing and ambiguous matches stop the read.
+- **Update order.** Within one version, compare alpha, beta, rc and stable in order before comparing sequence numbers.
+
 ## 2.0.4 (versionCode 95)
 
 Stable release covering 2.0.4-beta1 to beta8 (code 87–94), plus:

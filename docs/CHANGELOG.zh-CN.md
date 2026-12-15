@@ -2,6 +2,11 @@
 
 以下按时间倒序列出完整版本历史；另见 [GitHub Releases](https://github.com/kilolonion/agent-vscreen/releases) 与 [English Changelog](CHANGELOG.md)。
 
+## 2.1.0-alpha1（versionCode 96）
+
+- **圈选并重读结果**。在全屏副屏上选一个值、同行左侧标签和上方页面标识。可仅在本机预览，也可以在收到 `ask --field` 后核对并发送。用 `look --field <编号>` 能在原会话和副屏重读十分钟，找不到或有歧义时停下。
+- **更新顺序**。同一版本按 alpha、beta、rc、正式版依次比较，再比较各自的编号。
+
 ## 2.0.4（versionCode 95）
 
 正式版，包含 2.0.4-beta1 至 beta8（code 87–94），另加：

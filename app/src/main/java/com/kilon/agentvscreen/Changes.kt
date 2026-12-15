@@ -38,6 +38,16 @@ object Changes {
     /** Releases ordered newest first. Add a new [Release] entry whenever versionCode bumps. */
     val releases: List<Release> = listOf(
         Release(
+            versionCode = 96,
+            versionName = "2.1.0-alpha1",
+            items = listOf(
+                Item(Kind.NEW, Audience.BOTH, "圈选并重读一项结果",
+                    "在副屏全屏页选中一个值、同行标签和页面标识。ask --field 经你确认后返回结果，同一会话可用 look --field <编号> 重读十分钟。找不到或有重名时会停下。",
+                    "Select and recheck one result",
+                    "Select a value, its row label and a page marker on the full-screen preview. After confirmation, ask --field returns the result. Use look --field <id> in the same session for ten minutes. Missing or ambiguous matches stop the read."),
+            ),
+        ),
+        Release(
             versionCode = 95,
             versionName = "2.0.4",
             items = listOf(

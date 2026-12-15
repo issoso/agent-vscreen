@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.material.icons.filled.CropFree
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -228,6 +229,18 @@ class FullscreenActivity : PageActivity() {
             prepId != null -> UserAsk.byId(prepId)?.takeIf { it.live }
             else -> waiting.firstOrNull { it.id == focus } ?: waiting.firstOrNull()
         }
+        var localPicker by remember(session, s.generation) { mutableStateOf(false) }
+        if (localPicker) {
+            androidx.compose.runtime.key(session, s.generation, "preview") {
+                FieldPicker(session, s.generation, null) { localPicker = false }
+            }
+        } else if (req != null && req.kind == UserAsk.Kind.FIELD && !recording && prepId == null) {
+            if (req.session != session || req.fieldGeneration != s.generation) {
+                LaunchedEffect(req.id) { UserAsk.answer(this@FullscreenActivity, req.id, false) }
+            } else androidx.compose.runtime.key(req.id) {
+                FieldPicker(session, s.generation, req) { UserAsk.answer(this@FullscreenActivity, req.id, false) }
+            }
+        }
         // 1.4.0-beta5: every new request opens unfolded. The folded ball was kept from an earlier request (and folded
         // by itself during a lesson), so a lesson's Start and a text question's Send were hidden behind it.
         LaunchedEffect(req?.id, recording, prepId) { BriefPlace.ball = false; BriefPlace.open = true }
@@ -384,6 +397,10 @@ class FullscreenActivity : PageActivity() {
                 // landscape app is small on an upright page). Without recreating the page: the takeover goes on.
                 val wide = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
                 // 1.4.0-beta5: only when it helps: a landscape picture on an upright page, or the page already turned.
+                if (req == null && !typing && !recording && prepId == null && !s.userStopped) {
+                    Circle(Icons.Filled.CropFree, tr(S.field_pick), Color(0x33FFFFFF)) { localPicker = true }
+                    Spacer(Modifier.width(8.dp))
+                }
                 if (wide || s.screenWidth > s.screenHeight) {
                     Circle(Icons.Filled.ScreenRotation, if (wide) tr(S.fullscreen_activity_switch_to_portrait) else tr(S.fullscreen_activity_switch_to_landscape), Color(0x33FFFFFF)) {
                         requestedOrientation = if (wide) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE

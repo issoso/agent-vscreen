@@ -64,6 +64,7 @@ internal object AskWords {
     fun go(k: UserAsk.Kind) = when (k) {
         UserAsk.Kind.POINT -> tr(S.asks_select_a_location)
         UserAsk.Kind.AREA -> tr(S.asks_select_an_area)
+        UserAsk.Kind.FIELD -> tr(S.field_pick)
         UserAsk.Kind.TEACH -> tr(S.asks_start_teaching)
         else -> tr(S.asks_answer)
     }
