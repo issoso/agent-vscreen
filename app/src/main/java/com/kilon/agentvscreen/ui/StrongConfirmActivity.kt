@@ -325,6 +325,8 @@ class StrongConfirmActivity : ComponentActivity() {
         val sig = CancellationSignal()
         bioCancel = sig
         statusMessageState.value = null
+        val reviewedScope = selectedScopeState.value
+        val reviewedRange = selectedRangeState.value
         try {
             val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG or
                 BiometricManager.Authenticators.DEVICE_CREDENTIAL
@@ -345,7 +347,8 @@ class StrongConfirmActivity : ComponentActivity() {
                 .build()
             prompt.authenticate(sig, mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    StrongConfirm.approve(applicationContext, req.id, StrongConfirm.BY_BIOMETRIC, selectedScopeState.value, selectedRangeState.value)
+                    if (bioCancel !== sig || sig.isCanceled || resolveActiveRequest()?.id != req.id) return
+                    StrongConfirm.approve(applicationContext, req.id, StrongConfirm.BY_BIOMETRIC, reviewedScope, reviewedRange)
                     if (!isFinishing && !isDestroyed) finish()
                 }
 
@@ -544,7 +547,7 @@ class StrongConfirmActivity : ComponentActivity() {
                                 label = tr(S.strong_confirm_activity_source_address),
                                 value = req.sourceAddress?.takeIf { it.isNotBlank() } ?: tr(S.settings_unknown),
                             )
-                            val opts = req.selectableScopes.filter { it in Tokens.PUBLIC_LEVELS }.ifEmpty { listOf(Tokens.LOOK) }
+                            val opts = req.selectableScopes.filter { it in Tokens.PUBLIC_PAIRING_OPTIONS }.ifEmpty { listOf(Tokens.LOOK) }
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
                                     tr(S.strong_confirm_activity_permission_level_system_actions_are),

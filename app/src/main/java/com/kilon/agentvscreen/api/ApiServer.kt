@@ -707,6 +707,7 @@ class ApiServer(private val ctx: Context) {
         Mcp.preAuthCheck(r)?.let { return it }
         val auth = when (val a = authenticate(r)) { is Auth -> a; is Resp -> return a; else -> return Resp.err(401, "BAD_TOKEN", "?") }
         r.auth = auth
+        if (auth.token.privateQueriesOnly) return Resp.err(403, "SCOPE_DENIED", "This pairing cannot use local HTTP commands.")
         // Passive, authenticated connection metadata/downloads never wake the service or run a command.
         if (r.path == "/v2/ready" || r.path == "/v2/cli") {
             val result = langOf(r) {
@@ -979,6 +980,7 @@ class ApiServer(private val ctx: Context) {
         val auth = r.auth ?: return NativeOffloadResult(1, "", "BAD_TOKEN") to false
         if (com.kilon.agentvscreen.host.ThermalGuard.locked) return NativeOffloadResult(1, tr(S.api_server_thermal_stop) + com.kilon.agentvscreen.host.ThermalGuard.reason(), "THERMAL_STOP", data = com.kilon.agentvscreen.host.ThermalGuard.thermalErrorData()) to false
         val deferred = r.deferredCaller
+        if (r.auth?.token?.privateQueriesOnly == true) return NativeOffloadResult(1, "SCOPE_DENIED", "SCOPE_DENIED") to false
         val t = if (deferred != null) deferred.liveToken() ?: return NativeOffloadResult(1, "BAD_TOKEN", "BAD_TOKEN") to false
             else Tokens.byId(auth.token.id) ?: auth.token
         // A batch is admitted as ordinary. Decide on actual argv/session before invoking a possibly blocking tool.

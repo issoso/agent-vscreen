@@ -2,6 +2,12 @@
 
 Full release history follows newest first. See also [GitHub Releases](https://github.com/kilolonion/agent-vscreen/releases) and [中文版本记录](CHANGELOG.zh-CN.md).
 
+## 2.1.0-alpha3 (versionCode 98)
+
+- **Private queries only pairing.** A paired client may request an explicitly exposed numeric query, but cannot view the screen, run general commands or use the existing task API. The phone separately confirms each run and each value.
+- **Task history records states, not answers.** It distinguishes not run, attempted, checked and unknown. Revocation, expiry, revision changes and interruption never trigger an automatic rerun.
+- [Private query usage and boundaries](PRIVATE-QUERIES.md). No widgets, subscriptions or cross-app execution.
+
 ## 2.1.0-alpha2 (versionCode 97)
 
 - **Teach an on-device query.** Review a short route of text buttons within one app, select its result and optionally keep other rows on the same page. Review and refresh it from your own secondary screen.

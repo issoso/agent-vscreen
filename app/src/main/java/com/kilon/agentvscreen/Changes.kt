@@ -38,6 +38,20 @@ object Changes {
     /** Releases ordered newest first. Add a new [Release] entry whenever versionCode bumps. */
     val releases: List<Release> = listOf(
         Release(
+            versionCode = 98,
+            versionName = "2.1.0-alpha3",
+            items = listOf(
+                Item(Kind.NEW, Audience.BOTH, "只授权一项数值查询",
+                    "公网 MCP 新增「仅私人工具」配对。它既不能看屏，也不能操作应用；你可开放一个已示教版本中的一项数值。每次都在手机确认运行，再核对并单独分享数值。",
+                    "Grant a single numeric query",
+                    "A Private queries only pairing cannot view the screen or run general commands. Expose one numeric field from a taught revision, then approve each run and each value separately on the phone."),
+                Item(Kind.IMPROVED, Audience.BOTH, "区分未执行和结果未知",
+                    "记录保存状态和日期，不保存数值或画面。改版、撤销、过期或进程中断都会停止；不会自动重跑。",
+                    "Distinguish not run from an unknown outcome",
+                    "Task history keeps states and dates, not values or images. Revision changes, revocation, expiry or interruption stop the run. Nothing is repeated automatically."),
+            ),
+        ),
+        Release(
             versionCode = 97,
             versionName = "2.1.0-alpha2",
             items = listOf(

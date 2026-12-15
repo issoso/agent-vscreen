@@ -1109,6 +1109,36 @@ port_holder_a_system_service_uid	agent	系统服务（uid {0}）	a system servic
 port_holder_agent_vscreen_in_a_parallel	agent	分身或平行空间（用户 {0}）里的 Agent-VScreen	Agent-VScreen in a parallel space or clone (user {0})
 port_holder_an_old_process_of_this	agent	本 App 还没退出的旧进程	an old process of this app that has not exited yet
 port_holder_user	agent	（用户 {0}）	 (user {0})
+private_mcp_check_state	agent	请查看结构化状态；不会发送屏幕图像或自动重跑。	See the structured state. No screen images or automatic retries.
+private_mcp_instructions	agent	这是仅限私人工具的配对。用私人工具清单获取用户主动开放的查询；每次执行和分享都需要手机确认。	This pairing is restricted to private queries. Discover only those the phone owner has explicitly exposed. Each run and value needs phone approval.
+private_mcp_list	agent	列出手机用户开放给此配对的数值查询。未开放或已过期时列表为空。	List the numeric queries the phone owner exposed to this pairing. The list is empty without an active grant.
+private_mcp_request	agent	请求执行一项已开放的查询。不会直接操作手机。重试应使用同一 request_id；等待手机用户批准，不要用新 ID 重试。	Request an exposed query. This does not operate the phone. Retries must reuse the same request_id; wait for phone approval rather than resubmitting with a new ID.
+private_mcp_result	agent	检查你这次请求的状态。只有手机用户核对并分享后才返回选定的数值；结果未知时不要自动重跑。	Check the state of your own request. Only the selected number is available after phone review and sharing; never retry an unknown outcome automatically.
+private_mcp_unavailable	agent	查询、请求或结果不可用。请勿自动重跑。	The query, request or result is unavailable. Do not retry automatically.
+private_pairing_hint	ui	不允许看屏或通用操作。你必须另外开放一项数值查询，并在手机上逐次批准执行和分享。	No screen viewing or general actions. You must grant a numeric query, then approve each run and each value on the phone.	画面閲覧や一般操作はできません。数値照会を許可し、実行と値の共有を毎回スマートフォン上で確認します。	No permite ver la pantalla ni realizar acciones generales. Debes autorizar una consulta numérica y confirmar por separado cada ejecución y cada valor en el teléfono.
+private_pairing_level	ui	仅私人工具	Private queries only	プライベート照会のみ	Solo consultas privadas
+private_phone_execute	ui	在手机上执行	Run on this phone	このスマートフォンで実行	Ejecutar en este teléfono
+private_phone_execute_hint	ui	只在你掌控的当前副屏按上述步骤查询。不会自动发送结果。	Run these steps only on the current secondary screen you control. The result is not shared automatically.	操作中のサブ画面でだけ上記の手順を実行します。結果は自動共有されません。	Ejecuta estos pasos solo en la pantalla secundaria que controlas. El resultado no se comparte automáticamente.
+private_phone_grant	ui	开放此数值查询	Expose this numeric query	この数値照会を公開	Ofrecer esta consulta numérica
+private_phone_grant_report	ui	向 {3} 开放「{0}」和「{1}」的数值（单位：{2}），30 分钟内最多收 5 个请求。对方可看见查询名。	Expose “{0}” to {3} for the number in “{1}” (unit: {2}), for up to five requests in 30 minutes. The recipient can see the query name.	{3} に「{0}」の「{1}」の数値（単位：{2}）を公開します。30 分間で最大 5 件です。相手に照会名が表示されます。	Ofrece a {3} el número de «{1}» en «{0}» (unidad: {2}), durante 30 minutos y hasta cinco solicitudes. La otra parte podrá ver el nombre de la consulta.
+private_phone_history	ui	查看状态记录	View task history	タスク履歴を表示	Ver historial de tareas
+private_phone_history_note	ui	只存日期、状态和内部编号，不保存数值、截图或凭据。结果未知时请先在原应用核对，不自动重跑。	Only dates, states and opaque IDs are saved, never values, images or credentials. Check the original app after an unknown outcome; there is no automatic retry.	日付、状態、識別子のみを保存します。値、画像、認証情報は保存しません。結果が不明な場合は元のアプリで確認してください。自動再実行はしません。	Solo se guardan fechas, estados e identificadores; nunca valores, imágenes ni credenciales. Si el resultado es incierto, comprueba la aplicación original; no hay reintentos automáticos.
+private_phone_intro	ui	仅开放你选的一项数值。每次请求都需要你在手机上运行，并在看过结果后单独分享。	Expose only a number you select. Each request needs a phone-side run and a separate decision to share the checked value.	選んだ数値だけを公開します。端末で実行し、確認済みの値を共有するか毎回決めてください。	Solo se ofrece el número que elijas. Debes ejecutar cada consulta en el teléfono y decidir por separado si compartes el valor comprobado.
+private_phone_numeric_only	ui	没有可分享的数值查询。先在示教时圈选数值字段；文字字段不能分享。	There are no numeric queries to share. First select a numeric field when teaching a query; text fields cannot be shared.	共有できる数値照会がありません。照会を教える際に数値フィールドを選んでください。テキストは共有できません。	No hay consultas numéricas para compartir. Al enseñar una consulta, selecciona un campo numérico; no se pueden compartir campos de texto.
+private_phone_pair_first	ui	请先在公网 MCP 配对时选择「仅私人工具」。	First pair a public MCP client as “Private queries only.”	公開 MCP のペアリングで「プライベート照会のみ」を選んでください。	Primero vincula un cliente MCP público como «Solo consultas privadas».
+private_phone_pairing	ui	仅私人工具的配对	Private-query pairing	プライベート照会のペアリング	Vinculación de consultas privadas
+private_phone_public_off	ui	公网接入已关闭。无法开放或执行查询。	Public access is off. Queries cannot be exposed or run.	外部からのアクセスはオフです。照会を公開または実行できません。	El acceso público está desactivado. No se pueden ofrecer ni ejecutar consultas.
+private_phone_requested	ui	{0} 请求「{1}」的「{2}」。	{0} requested “{2}” from “{1}.”	{0} が「{1}」の「{2}」をリクエストしました。	{0} solicitó «{2}» de «{1}».
+private_phone_review	ui	核对请求	Review request	リクエストを確認	Revisar solicitud
+private_phone_share	ui	分享此数值	Share this number	この数値を共有	Compartir este número
+private_phone_title	ui	私人工具与记录	Private queries and history	プライベート照会と履歴	Consultas privadas e historial
+private_phone_unavailable	ui	无法完成这次私人工具操作。请检查当前状态。	This private query action could not finish. Check its current state.	プライベート照会の操作を完了できません。現在の状態を確認してください。	No se pudo completar la operación. Comprueba su estado actual.
+private_phone_verify	ui	将分享的仅有：{0} {1}。请先核对。	Check before sharing. Only this is sent: {0} {1}.	共有前に確認してください。送信するのは {0} {1} だけです。	Comprueba antes de compartir. Solo se enviará: {0} {1}.
+private_state_attempted	ui	已尝试，未核对	Attempted, not verified	試行済み・未確認	Intentada, sin verificar
+private_state_checked	ui	数值已核对	Value verified	値を確認済み	Valor comprobado
+private_state_not_run	ui	未执行	Not run	未実行	No ejecutada
+private_state_queued	ui	等待手机批准	Waiting for phone approval	端末での承認待ち	En espera de aprobación en el teléfono
+private_state_unknown	ui	结果未知	Outcome unknown	結果不明	Resultado incierto
 privileged_agent_vscreen_has_no_permission	ui	Agent-VScreen 尚未获得 {0} 授权	Agent-VScreen has no {0} permission yet	Agent-VScreen にはまだ{0}の権限がありません	Agent-VScreen aún no tiene el permiso de {0}
 privileged_as_shell	ui	（shell 身份）	 (as shell)	（shell として）	 (como shell)
 privileged_not_started_with_root_yet	ui	还没用 root 启动：在 Agent-VScreen 首页的配置里点“用 Root 启动”	Not started with root yet: tap "Start with root" in Agent-VScreen's setup	まだ root で起動していません。Agent-VScreen の設定で「root で起動」をタップしてください	Aún no se inició con root: toca "Iniciar con Root" en la configuración de la pantalla principal de Agent-VScreen

@@ -1,6 +1,10 @@
 package com.kilon.agentvscreen.ui
 
-import com.kilon.agentvscreen.S
+import android.app.KeyguardManager
+import android.content.Context
+import android.os.Build
+import android.view.Display
+import android.view.ViewTreeObserver
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,56 +28,73 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kilon.agentvscreen.cmd.Teach
-import com.kilon.agentvscreen.cmd.TeachLine
-import com.kilon.agentvscreen.core.VScreenMap
-import com.kilon.agentvscreen.host.UserAsk
-import com.kilon.agentvscreen.steps
-import com.kilon.agentvscreen.tr
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.kilon.agentvscreen.S
+import com.kilon.agentvscreen.api.PrivatePhoneState
+import com.kilon.agentvscreen.api.PrivateQueries
+import com.kilon.agentvscreen.api.PrivateRunState
+import com.kilon.agentvscreen.api.PublicOAuth
+import com.kilon.agentvscreen.api.Tokens
 import com.kilon.agentvscreen.cmd.FieldRule
 import com.kilon.agentvscreen.cmd.LocalQueries
 import com.kilon.agentvscreen.cmd.LocalQuery
 import com.kilon.agentvscreen.cmd.QueryReading
 import com.kilon.agentvscreen.cmd.QueryRepairChoices
 import com.kilon.agentvscreen.cmd.QueryRun
+import com.kilon.agentvscreen.cmd.Teach
+import com.kilon.agentvscreen.cmd.TeachLine
 import com.kilon.agentvscreen.cmd.previewQueryRepair
 import com.kilon.agentvscreen.cmd.runLocalQuery
 import com.kilon.agentvscreen.cmd.saveLocalQueryFromLesson
 import com.kilon.agentvscreen.cmd.saveQueryRepair
+import com.kilon.agentvscreen.core.BackgroundOperation
 import com.kilon.agentvscreen.core.Control
+import com.kilon.agentvscreen.core.VScreenMap
+import com.kilon.agentvscreen.host.PublicAccess
+import com.kilon.agentvscreen.host.UserAsk
+import com.kilon.agentvscreen.steps
+import com.kilon.agentvscreen.tr
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -322,6 +343,7 @@ internal fun LocalQueryDialog(generation: Long, onClose: () -> Unit) {
     val scope = rememberCoroutineScope()
     val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     var load by remember { mutableStateOf(0) }
+    var privatePanel by remember { mutableStateOf(false) }
     var items by remember { mutableStateOf<List<LocalQuery>?>(null) }
     var selected by remember { mutableStateOf<String?>(null) }
     var option by remember { mutableStateOf(0) }
@@ -383,6 +405,7 @@ internal fun LocalQueryDialog(generation: Long, onClose: () -> Unit) {
     }
     fun close() {
         if (launch != null) launch?.cancel?.set(true)
+        else if (privatePanel) privatePanel = false
         else if (!editing) onClose()
     }
     val item = items?.firstOrNull { it.id == selected }
@@ -401,8 +424,11 @@ internal fun LocalQueryDialog(generation: Long, onClose: () -> Unit) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (item == null || cur == null) {
+                if (privatePanel) {
+                    PrivateQueryPanel(generation, items.orEmpty())
+                } else if (item == null || cur == null) {
                     Text(tr(S.local_query_intro), fontSize = 14.sp)
+                    OutlinedButton(onClick = { privatePanel = true }) { Text(tr(S.private_phone_title)) }
                     if (items?.isEmpty() == true) Text(tr(S.local_query_empty))
                     items?.forEach { q ->
                         OutlinedButton(onClick = { resetView(); selected = q.id; option = 0 }, modifier = Modifier.fillMaxWidth()) {
@@ -492,6 +518,218 @@ internal fun LocalQueryDialog(generation: Long, onClose: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+// ── Private query consent and local history ──
+
+private fun privateRunLabel(s: PrivateRunState): String = tr(when (s) {
+    PrivateRunState.QUEUED -> S.private_state_queued
+    PrivateRunState.NOT_RUN -> S.private_state_not_run
+    PrivateRunState.ATTEMPTED -> S.private_state_attempted
+    PrivateRunState.CHECKED -> S.private_state_checked
+    PrivateRunState.UNKNOWN -> S.private_state_unknown
+})
+
+/** A foreground, secure phone dialog. The network cannot activate any of its buttons or execute the query. */
+@Composable
+private fun PrivateQueryPanel(generation: Long, items: List<LocalQuery>) {
+    val ctx = LocalContext.current
+    val actx = ctx.applicationContext
+    val view = LocalView.current
+    val keyguard = remember(actx) { actx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager }
+    val life = LocalLifecycleOwner.current.lifecycle
+    val focused = remember { AtomicBoolean(false) }
+    val resumed = remember { AtomicBoolean(false) }
+    val primary = remember { AtomicBoolean(false) }
+    val scope = rememberCoroutineScope()
+    val tokens by Tokens.list.collectAsState()
+    val publicEnabled by PublicAccess.enabledFlow.collectAsState()
+    val peers = tokens.filter { it.privateQueriesOnly && !it.revoked && !it.expired }
+    var state by remember { mutableStateOf<PrivatePhoneState?>(null) }
+    var choice by remember { mutableStateOf<String?>(null) }
+    var output by remember { mutableStateOf<Int?>(null) }
+    var peerId by remember { mutableStateOf<String?>(null) }
+    var runId by remember { mutableStateOf<String?>(null) }
+    var cancel by remember { mutableStateOf<AtomicBoolean?>(null) }
+    var error by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
+
+    fun foreground() = resumed.get() && focused.get() && primary.get() && keyguard?.isDeviceLocked == false
+    fun ready() = foreground() && BackgroundOperation.manualQueryReady(BackgroundOperation.state.value, generation, Control.epoch, held = true)
+
+    DisposableEffect(view, life) {
+        focused.set(view.hasWindowFocus())
+        resumed.set(life.currentState.isAtLeast(Lifecycle.State.RESUMED))
+        primary.set(view.display?.displayId == Display.DEFAULT_DISPLAY)
+        val focusListen = ViewTreeObserver.OnWindowFocusChangeListener {
+            focused.set(it)
+            primary.set(view.display?.displayId == Display.DEFAULT_DISPLAY)
+        }
+        val lifeListen = LifecycleEventObserver { _, event ->
+            resumed.set(life.currentState.isAtLeast(Lifecycle.State.RESUMED) && event != Lifecycle.Event.ON_PAUSE)
+        }
+        view.viewTreeObserver.addOnWindowFocusChangeListener(focusListen)
+        val before = view.filterTouchesWhenObscured
+        view.filterTouchesWhenObscured = true
+        val dialog = (view.parent as? DialogWindowProvider)?.window
+        if (Build.VERSION.SDK_INT >= 31) dialog?.setHideOverlayWindows(true)
+        life.addObserver(lifeListen)
+        onDispose {
+            focused.set(false); resumed.set(false); primary.set(false)
+            view.filterTouchesWhenObscured = before
+            if (Build.VERSION.SDK_INT >= 31) dialog?.setHideOverlayWindows(false)
+            view.viewTreeObserver.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(focusListen)
+            life.removeObserver(lifeListen)
+        }
+    }
+    suspend fun refresh() {
+        try { state = withContext(Dispatchers.IO) { PrivateQueries.broker(actx).phone() } }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { state = null; error = true }
+    }
+    LaunchedEffect(Unit) {
+        while (true) { refresh(); delay(800L) }
+    }
+    fun mutate(op: () -> Boolean) {
+        if (!foreground() || busy) return
+        busy = true
+        error = false
+        scope.launch {
+            try {
+                if (!withContext(Dispatchers.IO) { foreground() && op() }) error = true
+                refresh()
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { error = true }
+            finally { busy = false }
+        }
+    }
+    fun execute(id: String) {
+        if (!ready() || busy) return
+        busy = true
+        error = false
+        val ep = Control.epoch
+        val stop = AtomicBoolean()
+        cancel = stop
+        scope.launch {
+            val job = currentCoroutineContext()[Job]
+            val broker = PrivateQueries.broker(actx)
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    if (!ready() || ep != Control.epoch || stop.get()) return@withContext false
+                    val plan = broker.begin(id) ?: return@withContext false
+                    val outcome = runLocalQuery(actx, plan.item, plan.output, generation, ep) {
+                        !foreground() || job?.isActive == false || stop.get() || !broker.canProceed(id)
+                    }
+                    if (foreground() && job?.isActive != false && !stop.get()) broker.finish(id, outcome)
+                    else broker.deny(id)
+                    true
+                }
+                if (!result) error = true
+                refresh()
+            } catch (e: CancellationException) {
+                withContext(NonCancellable + Dispatchers.IO) { runCatching { broker.deny(id) } }
+                throw e
+            } catch (_: Exception) {
+                withContext(Dispatchers.IO) { runCatching { broker.deny(id) } }
+                error = true
+            } finally {
+                cancel = null
+                busy = false
+            }
+        }
+    }
+    Text(tr(S.private_phone_title), fontSize = 20.sp)
+    Text(tr(S.private_phone_intro), fontSize = 13.sp)
+    if (error) Text(tr(S.private_phone_unavailable), color = MaterialTheme.colorScheme.error)
+    if (!publicEnabled) Text(tr(S.private_phone_public_off), fontSize = 13.sp)
+    if (peers.isEmpty()) Text(tr(S.private_phone_pair_first), fontSize = 13.sp)
+    if (cancel != null) {
+        Text(tr(S.local_query_running))
+        TextButton(onClick = { cancel?.set(true) }) { Text(tr(S.automation_cancel)) }
+    }
+
+    val eligible = items.filter { item -> item.current.outputs.any { it.numeric } }
+    val item = eligible.firstOrNull { it.id == choice }
+    val peer = peers.firstOrNull { it.id == peerId }
+    val approvedOutput = item?.current?.outputs?.getOrNull(output ?: -1)?.takeIf { it.numeric }
+    if (publicEnabled && peers.isNotEmpty() && !busy) {
+        if (eligible.isEmpty()) Text(tr(S.private_phone_numeric_only), fontSize = 13.sp)
+        val names = eligible.associateBy { it.name + " · " + it.id.takeLast(5) }
+        if (names.isNotEmpty()) QueryChoice(tr(S.local_query_title), names.keys.toList(), names.entries.firstOrNull { it.value.id == choice }?.key) {
+            choice = names.getValue(it).id; output = null
+        }
+        if (item != null) {
+            QueryChoice(tr(S.local_query_result_option), item.current.outputs.filter { it.numeric }.map { it.label },
+                approvedOutput?.label) { label -> output = item.current.outputs.indexOfFirst { it.label == label } }
+            val paired = peers.associateBy { it.name + " · " + it.id }
+            QueryChoice(tr(S.private_phone_pairing), paired.keys.toList(), paired.entries.firstOrNull { it.value.id == peerId }?.key) {
+                peerId = paired.getValue(it).id
+            }
+            if (peer != null && approvedOutput != null) {
+                Text(tr(S.private_phone_grant_report, item.name, approvedOutput.label, approvedOutput.unit.ifEmpty { "—" }, peer.name),
+                    fontSize = 13.sp)
+                Button(onClick = {
+                    val option = output ?: return@Button
+                    mutate {
+                        val caller = PublicOAuth.privatePeer(peer.id) ?: return@mutate false
+                        ready() && PrivateQueries.broker(actx).allow(caller, item, option) != null
+                    }
+                }) { Text(tr(S.private_phone_grant)) }
+            }
+        }
+    }
+
+    state?.endpoints?.forEach { endpoint ->
+        val q = items.firstOrNull { it.id == endpoint.query }
+        val p = peers.firstOrNull { it.id == endpoint.peer.token }
+        val field = q?.current?.outputs?.getOrNull(endpoint.output)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text((q?.name ?: endpoint.query.takeLast(5)) + " · " + (field?.label ?: "—") + " · " +
+                (p?.name ?: endpoint.peer.token), Modifier.weight(1f), fontSize = 13.sp)
+            TextButton(enabled = !busy, onClick = { mutate { PrivateQueries.broker(actx).revoke(endpoint.id); true } }) {
+                Text(tr(S.connect_revoke))
+            }
+        }
+    }
+    state?.pending?.forEach { waiting ->
+        val record = waiting.record
+        val label = waiting.item.current.outputs[waiting.output].label
+        val p = peers.firstOrNull { it.id == record.peer }?.name ?: record.peer
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(tr(S.private_phone_requested, p, waiting.item.name, label), fontSize = 15.sp)
+            Text(record.id.takeLast(8) + " · " + privateRunLabel(record.state), fontSize = 12.sp)
+            if (record.state == PrivateRunState.QUEUED && !busy) {
+                if (runId == record.id) {
+                    Text(waiting.item.pkg + " · " + tr(S.local_query_version, waiting.item.active), fontSize = 13.sp)
+                    waiting.item.current.taps.forEachIndexed { i, step ->
+                        Text(tr(S.local_query_step, i + 1, step.target) + " · " + step.marker, fontSize = 13.sp)
+                    }
+                    Text(tr(S.private_phone_execute_hint), fontSize = 13.sp)
+                    Button(onClick = { runId = null; execute(record.id) }) { Text(tr(S.private_phone_execute)) }
+                } else OutlinedButton(onClick = { runId = record.id }) { Text(tr(S.private_phone_review)) }
+            }
+            val value = waiting.preview
+            if (value != null && !busy) {
+                Text(tr(S.private_phone_verify, value.number.toString(), value.unit), fontSize = 15.sp)
+                Button(onClick = { mutate { PrivateQueries.broker(actx).publish(record.id, value) } }) {
+                    Text(tr(S.private_phone_share))
+                }
+            }
+            if (!busy) TextButton(onClick = { runId = null; mutate { PrivateQueries.broker(actx).deny(record.id); true } }) {
+                Text(tr(S.ask_activity_deny))
+            }
+        }
+    }
+    OutlinedButton(onClick = { showHistory = !showHistory }) { Text(tr(S.private_phone_history)) }
+    if (showHistory) {
+        Text(tr(S.private_phone_history_note), fontSize = 13.sp)
+        state?.records?.forEach { record ->
+            val name = items.firstOrNull { it.id == record.query }?.name ?: record.query.takeLast(5)
+            val date = android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(record.updatedAt))
+            Text(date + " · " + name + " · " + record.id.takeLast(8) + " · " + privateRunLabel(record.state), fontSize = 13.sp)
         }
     }
 }
