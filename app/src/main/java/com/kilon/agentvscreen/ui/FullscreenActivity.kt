@@ -14,6 +14,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.Bookmarks
+import com.kilon.agentvscreen.core.ManualScreen
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -230,7 +232,12 @@ class FullscreenActivity : PageActivity() {
             else -> waiting.firstOrNull { it.id == focus } ?: waiting.firstOrNull()
         }
         var localPicker by remember(session, s.generation) { mutableStateOf(false) }
-        if (localPicker) {
+        var localQuery by remember(session, s.generation) { mutableStateOf(false) }
+        if (localQuery && ManualScreen.isManual(session)) {
+            androidx.compose.runtime.key(session, s.generation, "local-query") {
+                LocalQueryDialog(s.generation) { localQuery = false }
+            }
+        } else if (localPicker) {
             androidx.compose.runtime.key(session, s.generation, "preview") {
                 FieldPicker(session, s.generation, null) { localPicker = false }
             }
@@ -398,6 +405,10 @@ class FullscreenActivity : PageActivity() {
                 val wide = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
                 // 1.4.0-beta5: only when it helps: a landscape picture on an upright page, or the page already turned.
                 if (req == null && !typing && !recording && prepId == null && !s.userStopped) {
+                    if (ManualScreen.isManual(session) && takenOver) {
+                        Circle(Icons.Filled.Bookmarks, tr(S.local_query_title), Color(0x33FFFFFF)) { localQuery = true }
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Circle(Icons.Filled.CropFree, tr(S.field_pick), Color(0x33FFFFFF)) { localPicker = true }
                     Spacer(Modifier.width(8.dp))
                 }

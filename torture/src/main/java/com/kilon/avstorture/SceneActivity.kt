@@ -153,6 +153,8 @@ class SceneActivity : Activity() {
             "S15" -> buildS15SystemToast()
             "S16" -> buildS16PreciseSlider(rng, initOverride, targetOverride, ocrOnly)
             "S17" -> root.addView(fieldScene(this, ocrOnly))
+            "S18" -> root.addView(queryScene(this, initOverride.coerceIn(0, 3), ocrOnly),
+                android.widget.FrameLayout.LayoutParams(-1, -1))
             else -> buildS01List()
         }
     }

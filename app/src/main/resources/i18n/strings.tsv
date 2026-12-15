@@ -864,6 +864,49 @@ liveness_unknown_reason	ui	原因未知	unknown reason	理由不明	motivo desco
 liveness_vivo_high_background_power_use	ui	vivo 后台高耗电	vivo High background power use	vivo の高バックグラウンド電力消費	vivo: Consumo elevado en segundo plano
 liveness_with_the_screen_on_the	ui	亮屏时系统在后台冻结过本应用 {0} 次（最近一次 {1} 秒）：冻结期间 agent 的命令会一直等，直到你打开本应用。	With the screen on, the system froze this app in the background {0} times (last time {1} s): while frozen, the agent's commands wait until you open this app.	画面オンのまま、システムがこのアプリをバックグラウンドで{0}回凍結しました（最後は{1}秒）。凍結中は、このアプリを開くまでエージェントのコマンドが待たされます。	Con la pantalla encendida, el sistema congeló esta aplicación en segundo plano {0} veces (la última hace {1} s). Mientras está congelada, los comandos del agente quedan en espera hasta que abras esta aplicación.
 liveness_xiaomi_autostart	ui	小米 自启动管理	Xiaomi Autostart	Xiaomi の自動起動	Xiaomi: Inicio automático
+local_query_activate	ui	切换到版本 {0}	Use revision {0}	版 {0} に切り替える	Usar la versión {0}
+local_query_add_option	ui	添加备选行	Add a row option	別の行を追加	Añadir otra fila
+local_query_all	ui	全部本机查询	All on-device queries	すべての端末内クエリ	Todas las consultas locales
+local_query_cancelled	ui	查询已停止。	The query was stopped.	クエリを停止しました。	Se detuvo la consulta.
+local_query_checked	ui	核对于 {0} · {1}	Verified at {0} · {1}	確認時刻 {0} · {1}	Verificado a las {0} · {1}
+local_query_confirm_run	ui	确认这次运行	Confirm this run	今回の実行を確認	Confirmar esta ejecución
+local_query_current_page	ui	只读取当前页。不执行点按。	Read the current page only. No taps are performed.	現在のページだけを読み取り、タップしません。	Solo lee la página actual. No realiza toques.
+local_query_draft_hint	ui	为每一步选一个能区分该页的标题，圈出结束页的值。只保存你选的查找条件，不发给 Agent。	Pick a page title for each tap, then select a result on the final page. Only the lookup rules you choose are saved. Nothing is sent to an agent.	各タップのページを特定する見出しと、最後のページの結果を選びます。選んだ検索条件だけを保存し、エージェントには送信しません。	Elige un título para identificar la página de cada toque y selecciona un resultado final. Solo se conservan las reglas elegidas. No se envía nada a un agente.
+local_query_empty	ui	还没有查询。用「自己用副屏」演示同一应用内最多四次文字按钮点按，在审阅页另存。	No queries yet. Use your own secondary screen to teach up to four text-button taps in one app, then save from the review page.	クエリがありません。ご自身の副画面で同じアプリの文字ボタンを最大4回タップして教え、確認ページから保存してください。	Aún no hay consultas. Enseña hasta cuatro toques de botones de texto en una app en tu pantalla secundaria y guarda desde la revisión.
+local_query_fix_hint	ui	旧按钮：「{0}」。重新选择当前页的标题和按钮，核对后另存。不执行此步。	Old button: “{0}”. Select a current page marker and button, then save a new revision. The step is not run.	以前のボタン：「{0}」。現在のページの目印とボタンを選び、新しい版として保存します。この手順は実行しません。	Botón anterior: «{0}». Elige un marcador y un botón actuales y guarda una versión nueva. No se ejecuta el paso.
+local_query_full_lesson	ui	本机查询需要保留完整的点按路径，不能跳过核对或丢掉中间步骤。	Keep the full tap route. A local query cannot skip checkpoints or intermediate steps.	タップ経路全体を残してください。途中の手順や確認点は省略できません。	Conserva toda la ruta de toques. Una consulta local no puede omitir comprobaciones ni pasos intermedios.
+local_query_halt	ui	已停止：{0}。步骤：{1}，尝试点按：{2}。	Stopped: {0}. Step: {1}. Taps attempted: {2}.	停止：{0}。手順：{1}。試行したタップ：{2}。	Detenida: {0}. Paso: {1}. Toques intentados: {2}.
+local_query_ineligible	ui	这次示教不能另存为本机查询。请在自己的副屏重新演示；最多四次文字按钮点按，不录入文字或手势。	This lesson cannot be saved as a query. Use your own secondary screen to teach up to four text-button taps, without typing or gestures.	このレッスンはクエリに保存できません。ご自身の副画面で、入力やジェスチャーを使わずに文字ボタンを最大4回タップして教えてください。	Esta demostración no se puede guardar como consulta. Enseña hasta cuatro toques de botones de texto en tu pantalla, sin escribir ni usar gestos.
+local_query_intro	ui	从已核对的起点手动刷新。只在你的副屏运行，不发送结果，也不在后台或定时运行。	Refresh from a reviewed starting page. Runs only on your secondary screen, with no sending, background runs or schedules.	確認済みの開始ページから手動で更新します。ご自身の副画面だけで実行し、送信、バックグラウンド実行、予約実行は行いません。	Actualiza desde un inicio verificado. Solo funciona en tu pantalla secundaria, sin envíos, ejecución en segundo plano ni programación.
+local_query_keep_output	ui	保留查找条件	Keep the lookup rule	検索条件を保存	Conservar la regla de búsqueda
+local_query_last_checked	ui	上次成功：{0} · {1}（不是这次的结果）	Last success: {0} · {1} (not a new result)	前回の成功：{0} · {1}（今回の結果ではありません）	Última lectura correcta: {0} · {1} (no es un resultado nuevo)
+local_query_marker	ui	页面标题	Page marker	ページの目印	Marcador de página
+local_query_needs_manual	ui	这一步需要单独授权或有敏感风险。请亲自核对，不会自动点击。	This step needs separate permission or could be sensitive. Check it yourself. No automatic tap is allowed.	この手順は個別の許可が必要か、機密性のある操作です。自動タップは行わず、ご自身で確認してください。	Este paso requiere permiso aparte o puede ser delicado. Revísalo personalmente. No se tocará de forma automática.
+local_query_not_a_button	ui	没有找到能安全定位的唯一文字按钮。	No unique text button could be verified.	安全に特定できる一意の文字ボタンがありません。	No se pudo verificar un botón de texto único.
+local_query_option_conflict	ui	备选项必须是同页不同的标签，且结果类型和单位相同。	Choose a different label on this page with the same result type and unit.	同じページ内の別のラベルを選んでください。結果の型と単位は同じにします。	Elige otra etiqueta de la misma página con el mismo tipo de resultado y unidad.
+local_query_own_screen	ui	请在你自己接管的副屏上运行。副屏或控制权已变化时会停下。	Run this on your own manually controlled secondary screen. A screen or control change stops the query.	ご自身が操作中の副画面で実行してください。画面や操作権が変わると停止します。	Ejecuta la consulta en tu pantalla secundaria bajo control manual. Se detiene si cambia la pantalla o el control.
+local_query_pick_output	ui	圈选查询结果	Select a query result	クエリ結果を選ぶ	Seleccionar un resultado
+local_query_repair_step	ui	只修复第 {0} 步	Repair only step {0}	手順 {0} だけを修正	Reparar solo el paso {0}
+local_query_repaired	ui	已保存版本 {0}。原版保留，未继续执行。	Saved revision {0}. The prior version is kept. Nothing resumed.	版 {0} を保存しました。以前の版は保持され、実行は再開していません。	Se guardó la versión {0}. Se conserva la anterior y no se reanudó nada.
+local_query_restore	ui	查看其他版本	Review other revisions	他の版を確認	Revisar otras versiones
+local_query_result_option	ui	结果行	Result row	結果の行	Fila del resultado
+local_query_run	ui	查看并刷新	Review and refresh	確認して更新	Revisar y actualizar
+local_query_run_consent	ui	本次最多点击 {0} 次，然后核对结果。点按可能改变应用状态，请确认上方都是你要执行的查询步骤。	This run can make up to {0} taps, then verify a result. Taps may change the app. Confirm that you want the steps above to run.	最大 {0} 回のタップ後に結果を確認します。タップでアプリの状態が変わることがあります。上の手順を実行してよいか確認してください。	Esta ejecución puede realizar hasta {0} toques antes de verificar el resultado. Los toques pueden cambiar la app. Confirma los pasos indicados.
+local_query_running	ui	正在核对。可随时停止。	Checking. You can stop at any time.	確認中です。いつでも停止できます。	Comprobando. Puedes detener la consulta en cualquier momento.
+local_query_save	ui	另存为本机查询	Save as on-device query	端末内クエリとして保存	Guardar como consulta local
+local_query_save_failed	ui	未能完成。请检查当前页面、选择以及本机保存状态。	Could not complete. Check the current page, your selection and local storage.	完了できませんでした。現在のページ、選択内容、端末の保存状態を確認してください。	No se pudo completar. Comprueba la página, la selección y el almacenamiento local.
+local_query_save_revision	ui	保存修复版	Save repaired revision	修正版を保存	Guardar versión reparada
+local_query_saved	ui	已保存为本机查询。原示教仍可单独保存。	Saved as an on-device query. You can still save the original lesson separately.	端末内クエリを保存しました。元のレッスンは別に保存できます。	Se guardó la consulta en el dispositivo. Aún puedes guardar la demostración por separado.
+local_query_source_ocr	ui	图像识别	OCR	画像認識	OCR
+local_query_source_tree	ui	无障碍文字	Accessibility text	アクセシビリティの文字	Texto de accesibilidad
+local_query_stale	ui	查询版本、应用签名或副屏状态已变化。请重新核对。	The query revision, app signature or screen changed. Review it again.	クエリの版、アプリの署名、または画面が変わりました。再確認してください。	Cambió la versión de la consulta, la firma de la app o la pantalla. Revísala de nuevo.
+local_query_step	ui	第 {0} 步：点「{1}」	Step {0}: tap “{1}”	手順 {0}：「{1}」をタップ	Paso {0}: tocar «{1}»
+local_query_target	ui	文字按钮	Text button	文字ボタン	Botón de texto
+local_query_timeout	ui	未能及时核对。没有补点或重试触摸。	Verification timed out. No tap was repeated.	確認が時間切れになりました。タップは再試行していません。	Se agotó el tiempo de verificación. No se repitió ningún toque.
+local_query_title	ui	本机查询	On-device queries	端末内クエリ	Consultas en el dispositivo
+local_query_unknown_effect	ui	先核对副屏现状。已尝试的点击可能已生效，不会自动重试。	Check the screen first. A tap that was attempted may have taken effect and will not be retried automatically.	まず副画面を確認してください。試みたタップは反映されている可能性があり、自動では再試行しません。	Comprueba primero la pantalla. Un toque intentado pudo surtir efecto y no se volverá a intentar automáticamente.
+local_query_version	ui	版本 {0}	Revision {0}	版 {0}	Versión {0}
+local_query_wrong_page	ui	不是已核对的目标页面。	This is not the reviewed page.	確認済みのページではありません。	Esta no es la página verificada.
 look_agent_standby	ui	agent 待机	Agent standby	エージェント待機中	Agente en espera
 look_agent_stopped	ui	已停止 agent	Agent stopped	エージェントは停止中	Agente detenido
 look_agent_working	ui	agent 操作中	Agent working	エージェントが操作中	Agente operando

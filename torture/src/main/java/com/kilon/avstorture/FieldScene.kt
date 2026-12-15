@@ -73,3 +73,51 @@ internal fun fieldScene(ctx: Context, ocrOnly: Boolean): View {
     render()
     return ScrollView(ctx).apply { addView(content, -1, -2) }
 }
+
+
+/**
+ * S18. A small one-app query route. init_value chooses the layout: 0 original, 1 move the
+ * buttons, 2 rename the last entry, 3 duplicate it. Only the fixture's own buttons advance it.
+ * The terminal page is the same independently controllable S17 table.
+ */
+internal fun queryScene(ctx: Context, layout: Int, ocrOnly: Boolean): View {
+    val root = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    fun dp(n: Int) = (n * ctx.resources.displayMetrics.density).roundToInt()
+    fun panelTitle(text: String) = TextView(ctx).apply {
+        this.text = text
+        setTextColor(Color.rgb(26, 39, 60))
+        textSize = 25f
+        setPadding(dp(22), dp(14), dp(16), dp(9))
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    fun button(text: String, press: () -> Unit) = Button(ctx).apply {
+        this.text = text
+        isAllCaps = false
+        setOnClickListener { press() }
+    }
+    var page = 0
+    fun draw() {
+        root.removeAllViews()
+        AvstLog.emit("S18", "query_page", data = JSONObject()
+            .put("index", page).put("layout", layout).put("ocr_only", ocrOnly))
+        if (page == 2) {
+            root.addView(fieldScene(ctx, ocrOnly), LinearLayout.LayoutParams(-1, 0, 1f))
+            root.addView(button("返回查询起点") { page = 0; draw() }, -1, dp(56))
+            return
+        }
+        val title = if (page == 0) "自习服务入口" else "请选择馆区"
+        root.addView(panelTitle(title), -1, dp(108))
+        fun open() { page++; draw() }
+        if (page == 0) {
+            root.addView(button("选择馆区", ::open), -1, dp(65))
+        } else {
+            val name = if (layout == 2) "更多馆区" else "东馆三层座位"
+            if (layout == 1) root.addView(button("返回查询起点") { page = 0; draw() }, -1, dp(65))
+            root.addView(button(name, ::open), -1, dp(65))
+            if (layout == 3) root.addView(button(name, ::open), -1, dp(65))
+            if (layout != 1) root.addView(button("返回查询起点") { page = 0; draw() }, -1, dp(65))
+        }
+    }
+    draw()
+    return root
+}

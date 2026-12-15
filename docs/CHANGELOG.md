@@ -2,6 +2,12 @@
 
 Full release history follows newest first. See also [GitHub Releases](https://github.com/kilolonion/agent-vscreen/releases) and [中文版本记录](CHANGELOG.zh-CN.md).
 
+## 2.1.0-alpha2 (versionCode 97)
+
+- **Teach an on-device query.** Review a short route of text buttons within one app, select its result and optionally keep other rows on the same page. Review and refresh it from your own secondary screen.
+- **Repair one step, not the whole lesson.** A missing or ambiguous button stops navigation. Re-select the page marker and button in a new revision without discarding the old route or automatically resuming.
+- **No new remote permissions.** Queries stay in the app and outside shared lessons, agent tool directories, widgets and subscriptions. Existing lessons and Alpha 1's temporary field reads still work as before.
+
 ## 2.1.0-alpha1 (versionCode 96)
 
 - **Select and recheck a result.** On a frozen background screen, choose a value, its row label and a page marker. Preview locally or approve an `ask --field` request. Use `look --field <id>` in the same session on the same screen for ten minutes. Missing and ambiguous matches stop the read.

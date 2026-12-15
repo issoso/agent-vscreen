@@ -51,7 +51,16 @@ private val ink = listOf(Color(0xFF48EDD1), Color(0xFFFFC669), Color(0xFFB1ACFF)
 /** Touches here only select text on a frozen image. No input path to the display, no saved state
  * containing a bitmap. A local preview never becomes an answer when a new request arrives. */
 @Composable
-internal fun FieldPicker(session: String, generation: Long, ask: UserAsk.Ask?, onClose: () -> Unit) {
+internal fun FieldPicker(
+    session: String,
+    generation: Long,
+    ask: UserAsk.Ask?,
+    onlyActivity: String? = null,
+    onLocalPick: ((FieldMatch) -> Unit)? = null,
+    onClose: () -> Unit,
+) {
+    require(ask == null || onLocalPick == null)
+    require((onlyActivity == null) == (onLocalPick == null))
     val context = LocalContext.current
     val handler = remember { VScreenOffloadHandler(context.applicationContext) }
     var captured by remember { mutableStateOf<FieldCapture?>(null) }
@@ -67,7 +76,9 @@ internal fun FieldPicker(session: String, generation: Long, ask: UserAsk.Ask?, o
         problem = null
         try {
             val (fresh, current) = withContext(Dispatchers.IO) {
-                val fresh = handler.captureField(session, generation)
+                val fresh = handler.captureField(session, generation, onlyActivity?.substringBefore('/'))
+                if (onlyActivity != null && onlyActivity != fresh.page.activity)
+                    throw ActionError("NOT_AT_START", tr(S.local_query_wrong_page))
                 val current = earlier?.let { fresh.page.resolve(it.rule) }
                 if (current != null) fresh.verify(session, current)
                 fresh to current
@@ -83,6 +94,8 @@ internal fun FieldPicker(session: String, generation: Long, ask: UserAsk.Ask?, o
                 else if (action == Read.SEND && ask != null && ask.live) {
                     UserAsk.answerField(context, ask.id, current)
                     if (ask.live) problem = tr(S.field_changed)
+                } else if (action == Read.SEND && onLocalPick != null) {
+                    onLocalPick(current)
                 }
             }
         } catch (e: CancellationException) {
@@ -102,7 +115,11 @@ internal fun FieldPicker(session: String, generation: Long, ask: UserAsk.Ask?, o
         Column(Modifier.fillMaxSize().background(Color(0xFF10141D)).systemBarsPadding().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(if (ask == null) tr(S.field_local) else AskWords.who(ask), color = Color.White,
+                Text(when {
+                    ask != null -> AskWords.who(ask)
+                    onLocalPick != null -> tr(S.local_query_pick_output)
+                    else -> tr(S.field_local)
+                }, color = Color.White,
                     fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 TextButton(onClick = onClose) {
                     Text(tr(if (ask == null) S.ask_activity_close else S.screen_request_skip), color = Color.White)
@@ -151,6 +168,8 @@ internal fun FieldPicker(session: String, generation: Long, ask: UserAsk.Ask?, o
                 Button(onClick = { request = Read.CHECK }, enabled = ready) { Text(tr(S.field_read)) }
                 if (ask != null && result != null) {
                     Button(onClick = { request = Read.SEND }, enabled = ready && ask.live) { Text(tr(S.ask_activity_send)) }
+                } else if (onLocalPick != null && result != null) {
+                    Button(onClick = { request = Read.SEND }, enabled = ready) { Text(tr(S.local_query_keep_output)) }
                 }
             }
         }

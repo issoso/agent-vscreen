@@ -38,6 +38,20 @@ object Changes {
     /** Releases ordered newest first. Add a new [Release] entry whenever versionCode bumps. */
     val releases: List<Release> = listOf(
         Release(
+            versionCode = 97,
+            versionName = "2.1.0-alpha2",
+            items = listOf(
+                Item(Kind.NEW, Audience.USER, "把已核对的示教另存为本机查询",
+                    "在个人副屏演示同一应用内的文字按钮路径，在审阅页选定页面和结果。之后在副屏主动刷新，不分享数据或定时运行。",
+                    "Save a reviewed lesson as an on-device query",
+                    "Teach text-button navigation on your own secondary screen, then select the page markers and result. Refresh on demand without sharing data or scheduling it."),
+                Item(Kind.NEW, Audience.USER, "只修复失配的一步",
+                    "路径不再匹配时不继续、不补点。重新选择当前页上的标记和按钮，另存版本再从起点运行；旧版本仍可切回。",
+                    "Repair just the step that no longer matches",
+                    "When a route stops matching, it does not continue or repeat a tap. Choose the current page marker and button, save a revision, and start again. Prior revisions remain available."),
+            ),
+        ),
+        Release(
             versionCode = 96,
             versionName = "2.1.0-alpha1",
             items = listOf(

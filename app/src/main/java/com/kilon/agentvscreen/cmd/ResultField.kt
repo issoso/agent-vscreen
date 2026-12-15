@@ -113,6 +113,23 @@ internal class FieldPage(
         else -> throw ActionError("AMBIGUOUS", tr(S.field_ambiguous))
     }
 
+
+    /** Routing pages are stricter than result pages: both anchors must be independent of input
+     * masks, and the button must be a node. An OCR-only result is fine; an OCR-only tap is not. */
+    internal fun routeTarget(step: QueryTap): El {
+        if (activity != step.activity) throw ActionError("NOT_AT_START", tr(S.local_query_wrong_page))
+        val marker = unique(cells.filter { it.text == step.marker })
+        val target = unique(cells.filter { it.text == step.target })
+        if (!marker.fromA11y || !marker.plain || !target.fromA11y || !target.clickable ||
+            target.checked != null || target.privateField || Rect.intersects(marker.box, target.box) ||
+            excluded.any { Rect.intersects(it, target.box) })
+            throw ActionError("UNSAFE_STEP", tr(S.local_query_not_a_button))
+        return target
+    }
+
+    internal fun routeContext(): List<El> = cells
+    internal fun containsMarker(text: String): Boolean = cells.any { it.text == text }
+
     fun pick(bounds: Rect): El = unique(cells.filter {
         if (bounds.width() == 1 && bounds.height() == 1) it.box.contains(bounds.left, bounds.top)
         else bounds.contains(it.box.centerX(), it.box.centerY())
@@ -164,5 +181,234 @@ internal class FieldTicket(
 
     companion object {
         const val TTL_MS = 10 * 60_000L
+    }
+}
+
+// ── Local taught queries (2.1 alpha 2) ─────────────────────────────────
+//
+// This is deliberately not a VScreenMap segment. Shared notes, KeptPack, remote use/teach,
+// tools/list and run history never see these records. The on-phone user reviews one typed
+// route before using it. No command source, coordinates, bitmap, token or previous value
+// is required to find the result.
+
+internal data class QueryTap(val activity: String, val marker: String, val target: String)
+internal data class QueryRevision(val number: Int, val taps: List<QueryTap>, val outputs: List<FieldRule>, val parent: Int = 0)
+internal data class LocalQuery(
+    val id: String,
+    val name: String,
+    val pkg: String,
+    val signer: String,
+    val serial: Long,
+    val active: Int,
+    val revisions: List<QueryRevision>,
+) {
+    val current: QueryRevision get() = revisions.single { it.number == active }
+}
+
+internal object LocalQueries {
+    const val MAX_TAPS = 4
+    const val MAX_OUTPUTS = 3
+    const val MAX_REVISIONS = 8
+    private const val MAX_QUERIES = 16
+    private const val MAX_BYTES = 512 * 1024
+    private val unitPattern = Regex("[\\p{L}%℃°]{0,8}")
+    private val signerPattern = Regex("[a-f0-9]{64}(?::[a-f0-9]{64}){0,3}")
+    private val uuidPattern = Regex("[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+
+    internal fun text(s: String, max: Int = 64): Boolean = s.length in 1..max &&
+        s == ScreenText.clean(s, maxLen = 0).trim() &&
+        s.none { Character.isISOControl(it) } && !s.endsWith("…") && !s.endsWith("...") && ShotStore.REF !in s
+
+    internal fun activity(pkg: String, a: String): Boolean =
+        com.kilon.agentvscreen.core.PackageNames.isValid(pkg) && a.substringBefore('/') == pkg &&
+            a.length <= 255 && a.substringAfter('/', "").matches(Regex("[A-Za-z0-9_.$]+"))
+
+    internal fun verify(pkg: String, taps: List<QueryTap>, outputs: List<FieldRule>) {
+        require(taps.size <= MAX_TAPS && outputs.size in 1..MAX_OUTPUTS)
+        val first = outputs.first()
+        require(outputs.all { o ->
+            activity(pkg, o.activity) && text(o.page) && text(o.label) && o.page != o.label &&
+                o.activity == first.activity && o.page == first.page &&
+                o.numeric == first.numeric && o.unit == first.unit &&
+                if (o.numeric) unitPattern.matches(o.unit) else o.unit.isEmpty()
+        })
+        require(outputs.map { it.label }.distinct().size == outputs.size)
+        taps.forEachIndexed { i, step ->
+            require(activity(pkg, step.activity) && text(step.marker) && text(step.target) && step.marker != step.target)
+            val (nextActivity, nextMarker) = taps.getOrNull(i + 1)?.let { it.activity to it.marker } ?: (first.activity to first.page)
+            // A successful readback must witness a different approved page, not just the presence
+            // of the same button after it was touched. A no-op cannot count as navigation.
+            require(step.activity != nextActivity || step.marker != nextMarker)
+        }
+    }
+
+    internal fun signer(ctx: android.content.Context, pkg: String): String? = runCatching {
+        @Suppress("DEPRECATION")
+        val list = ctx.packageManager.getPackageInfo(pkg, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+            .signingInfo?.apkContentsSigners.orEmpty()
+        list.map { cert ->
+            java.security.MessageDigest.getInstance("SHA-256").digest(cert.toByteArray())
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+        }.distinct().sorted().joinToString(":").takeIf(signerPattern::matches)
+    }.getOrNull()
+
+    private fun store(ctx: android.content.Context) =
+        android.util.AtomicFile(java.io.File(ctx.noBackupFilesDir, "vscreen-local-queries.json"))
+
+    // Read leniently only about absence. A broken/unknown store is never treated as an empty one
+    // and overwritten. The file is private and excluded from Android backup/import.
+    private fun read(file: android.util.AtomicFile): List<LocalQuery> {
+        val source = try { file.openRead() } catch (e: java.io.FileNotFoundException) {
+            val base = file.baseFile
+            if (base.exists() || java.io.File(base.path + ".new").exists() || java.io.File(base.path + ".bak").exists()) throw e
+            return emptyList()
+        }
+        val bytes = source.use { source ->
+            val data = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            while (true) {
+                val n = source.read(buf)
+                if (n < 0) break
+                check(n > 0 && data.size() + n <= MAX_BYTES)
+                data.write(buf, 0, n)
+            }
+            data.toByteArray()
+        }
+        return decode(JSONObject(bytes.toString(Charsets.UTF_8)))
+    }
+
+    private fun write(file: android.util.AtomicFile, ls: List<LocalQuery>) {
+        val json = encode(ls)
+        val expected = decode(json) // enforce all bounds before replacing the previous file
+        require(expected == ls)
+        val bytes = json.toString().toByteArray(Charsets.UTF_8)
+        check(bytes.size <= MAX_BYTES)
+        val out = file.startWrite()
+        try {
+            out.write(bytes)
+            file.finishWrite(out)
+        } catch (e: Exception) {
+            file.failWrite(out)
+            throw e
+        }
+        check(read(file) == expected)
+    }
+
+    @Synchronized fun list(ctx: android.content.Context): List<LocalQuery> = read(store(ctx))
+
+    @Synchronized fun create(
+        ctx: android.content.Context, name: String, pkg: String, signer: String,
+        taps: List<QueryTap>, outputs: List<FieldRule>,
+    ): LocalQuery {
+        val file = store(ctx)
+        val ls = read(file)
+        require(text(name, 40) && ls.size < MAX_QUERIES && signerPattern.matches(signer))
+        require(ls.none { it.pkg == pkg && it.name == name })
+        verify(pkg, taps, outputs)
+        val item = LocalQuery(UUID.randomUUID().toString(), name, pkg, signer, 1L, 1,
+            listOf(QueryRevision(1, taps.toList(), outputs.toList())))
+        write(file, ls + item)
+        return item
+    }
+
+    /** Build precisely one changed step. The result carries the original revision for comparison. */
+    internal fun repairPlan(item: LocalQuery, step: Int, replacement: QueryTap): QueryRevision {
+        val before = item.current
+        require(step in before.taps.indices && replacement != before.taps[step])
+        require(replacement.activity == before.taps[step].activity)
+        val taps = before.taps.toMutableList().also { it[step] = replacement }.toList()
+        verify(item.pkg, taps, before.outputs)
+        require(item.revisions.size < MAX_REVISIONS)
+        return before.copy(number = item.revisions.last().number + 1, taps = taps, parent = before.number)
+    }
+
+    @Synchronized fun repair(ctx: android.content.Context, expected: LocalQuery, step: Int, replacement: QueryTap): LocalQuery =
+        change(ctx, expected) { current ->
+            val next = repairPlan(current, step, replacement)
+            current.copy(serial = current.serial + 1, active = next.number, revisions = current.revisions + next)
+        }!!
+
+    @Synchronized fun activate(ctx: android.content.Context, expected: LocalQuery, revision: Int): LocalQuery =
+        change(ctx, expected) { current ->
+            require(current.revisions.any { it.number == revision })
+            if (revision == current.active) current else current.copy(serial = current.serial + 1, active = revision)
+        }!!
+
+    @Synchronized fun delete(ctx: android.content.Context, expected: LocalQuery) { change(ctx, expected) { null } }
+
+    internal fun sameRevision(ctx: android.content.Context, item: LocalQuery): Boolean =
+        list(ctx).firstOrNull { it.id == item.id } == item
+
+    private fun change(ctx: android.content.Context, expected: LocalQuery, action: (LocalQuery) -> LocalQuery?): LocalQuery? {
+        val file = store(ctx)
+        val ls = read(file).toMutableList()
+        val at = ls.indexOfFirst { it.id == expected.id && it.serial == expected.serial }
+        check(at >= 0 && ls[at] == expected)
+        val next = action(ls[at])
+        if (next != null) ls[at] = next else ls.removeAt(at)
+        write(file, ls)
+        return next
+    }
+
+    internal fun encode(ls: List<LocalQuery>): JSONObject =
+        JSONObject().put("schema", 1).put("queries", org.json.JSONArray(ls.map { it.json() }))
+
+    private fun LocalQuery.json() = JSONObject().put("id", id).put("name", name).put("package", pkg)
+        .put("signer", signer).put("serial", serial).put("active", active)
+        .put("revisions", org.json.JSONArray(revisions.map { r ->
+            JSONObject().put("number", r.number).put("parent", r.parent)
+                .put("taps", org.json.JSONArray(r.taps.map { tap ->
+                    JSONObject().put("activity", tap.activity).put("marker", tap.marker).put("target", tap.target)
+                }))
+                .put("outputs", org.json.JSONArray(r.outputs.map { rule ->
+                    JSONObject().put("activity", rule.activity).put("page", rule.page).put("label", rule.label)
+                        .put("numeric", rule.numeric).put("unit", rule.unit)
+                }))
+        }))
+
+    internal fun decode(o: JSONObject): List<LocalQuery> {
+        fun JSONObject.str(k: String): String = get(k) as? String ?: error(k)
+        fun JSONObject.int(k: String): Int = get(k) as? Int ?: error(k)
+        fun JSONObject.seq(k: String, max: Int): List<JSONObject> = getJSONArray(k).let { a ->
+            require(a.length() <= max)
+            List(a.length()) { a.getJSONObject(it) }
+        }
+        fun JSONObject.only(vararg keys: String) { require(this.keys().asSequence().toSet() == keys.toSet()) }
+        o.only("schema", "queries")
+        require(o.int("schema") == 1)
+        return o.seq("queries", MAX_QUERIES).map { q ->
+            q.only("id", "name", "package", "signer", "serial", "active", "revisions")
+            val pkg = q.str("package")
+            val revs = q.seq("revisions", MAX_REVISIONS).map { r ->
+                r.only("number", "parent", "taps", "outputs")
+                val taps = r.seq("taps", MAX_TAPS).map {
+                    it.only("activity", "marker", "target")
+                    QueryTap(it.str("activity"), it.str("marker"), it.str("target"))
+                }
+                val outputs = r.seq("outputs", MAX_OUTPUTS).map {
+                    it.only("activity", "page", "label", "numeric", "unit")
+                    FieldRule(it.str("activity"), it.str("page"), it.str("label"), it.get("numeric") as? Boolean ?: error("numeric"), it.str("unit"))
+                }
+                verify(pkg, taps, outputs)
+                QueryRevision(r.int("number"), taps, outputs, r.int("parent"))
+            }
+            require(revs.map { it.number } == (1..revs.size).toList())
+            require(revs.first().parent == 0)
+            for (rev in revs.drop(1)) {
+                require(rev.parent in 1 until rev.number)
+                val base = revs[rev.parent - 1]
+                require(base.outputs == rev.outputs && base.taps.size == rev.taps.size)
+                val delta = base.taps.zip(rev.taps).filter { (a, b) -> a != b }
+                require(delta.size == 1 && delta.single().let { (a, b) -> a.activity == b.activity })
+            }
+            val serial = q.get("serial").let { if (it is Int || it is Long) (it as Number).toLong() else error("serial") }
+            LocalQuery(q.str("id"), q.str("name"), pkg, q.str("signer"), serial, q.int("active"), revs).also {
+                require(uuidPattern.matches(it.id) && text(it.name, 40) && signerPattern.matches(it.signer) &&
+                    serial in revs.size.toLong() until Long.MAX_VALUE && revs.any { r -> r.number == it.active })
+            }
+        }.also { ls ->
+            require(ls.map { it.id }.distinct().size == ls.size)
+            require(ls.map { it.pkg to it.name }.distinct().size == ls.size)
+        }
     }
 }
