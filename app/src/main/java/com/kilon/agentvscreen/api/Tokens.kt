@@ -36,6 +36,12 @@ object Tokens {
      * The scope (look ⊂ operate ⊂ system) is derived from the level and never set on its own.
      */
     const val LOOK = "look"
+    // Not a policy preset or a general OAuth scope. A separate, immutable pairing class.
+    internal const val PRIVATE_QUERIES = "private_queries"
+    internal val PUBLIC_PAIRING_OPTIONS get() = PUBLIC_LEVELS + PRIVATE_QUERIES
+    private const val PRIVATE_ID = "pq_"
+    private val privateIdPattern = Regex("pq_[a-z0-9]{6}")
+    internal fun isPrivateQueryId(id: String): Boolean = privateIdPattern.matches(id)
     const val CAREFUL = "careful"
     const val FREE = "free"
     const val FREE_SYSTEM = "free_system"
@@ -80,6 +86,7 @@ object Tokens {
                 val custom: Map<String, Policy.Act> = emptyMap(),
                 /** 2.0.1-beta1: wall-clock expiry chosen when the agent was connected; 0 = permanent (the default). */
                 val expiresAt: Long = 0L) {
+        internal val privateQueriesOnly: Boolean get() = publicOnly && isPrivateQueryId(id)
         /** How each class of action is handled for this agent. */
         val policy: Map<String, Policy.Act> get() = Policy.table(level, custom, publicOnly)
         fun act(key: String): Policy.Act = policy[key] ?: Policy.Act.ASK
@@ -260,11 +267,13 @@ object Tokens {
      * Has NO usable local secret (`key = ""`, `publicOnly = true`) so local and tailnet endpoints reject it;
      * scope is strictly "look" or "operate" (never "system").
      */
-    @Synchronized fun createPublic(clientName: String, scope: String): Token {
+    @Synchronized fun createPublic(clientName: String, scope: String): Token = createPublic(clientName, scope, false)
+
+    @Synchronized internal fun createPublic(clientName: String, scope: String, privateQueriesOnly: Boolean): Token {
         var id: String
-        do { id = random(6).lowercase() } while (_list.value.any { it.id == id })
+        do { id = (if (privateQueriesOnly) PRIVATE_ID else "") + random(6).lowercase() } while (_list.value.any { it.id == id })
         val label = PUBLIC_PREFIX + clientName.trim().ifEmpty { "MCP" }.take(NAME_MAX)
-        val safeScope = if (scope == "operate") "operate" else "look"
+        val safeScope = if (!privateQueriesOnly && scope == "operate") "operate" else "look"
         val t = Token(id, label, "", safeScope, System.currentTimeMillis(), publicOnly = true, level = defaultLevelFor(safeScope))
         save(_list.value + t)
         return t
@@ -342,7 +351,7 @@ object Tokens {
     @Synchronized fun setLevel(id: String, level: String, custom: Map<String, Policy.Act> = emptyMap()) {
         val cur = _list.value.firstOrNull { it.id == id } ?: return
         val allowed = if (cur.publicOnly) PUBLIC_LEVELS else LEVELS
-        if (level !in allowed) return
+        if (cur.privateQueriesOnly || level !in allowed) return
         save(_list.value.map { if (it.id == id) it.with(level = level, custom = custom) else it })
         dropWidenings(cur, _list.value.firstOrNull { it.id == id })
     }
@@ -361,6 +370,7 @@ object Tokens {
     /** Change one row of this agent's table (kept on top of its preset, so "restore preset" can drop it). */
     @Synchronized fun setAct(id: String, key: String, act: Policy.Act) {
         val cur = _list.value.firstOrNull { it.id == id } ?: return
+        if (cur.privateQueriesOnly) return
         val base = Policy.table(cur.level, emptyMap(), cur.publicOnly)
         val a = Policy.clamp(key, act)
         val next = if (cur.level != Policy.CUSTOM && base[key] == a) cur.custom - key else cur.custom + (key to a)
@@ -369,5 +379,5 @@ object Tokens {
     }
     /** [minutes] 0 ends the period now. */
     @Synchronized fun trust(id: String, minutes: Int) =
-        save(_list.value.map { if (it.id == id) it.with(trustUntil = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes.coerceAtMost(24 * 60) * 60_000L) else it })
+        save(_list.value.map { if (it.id == id && !it.privateQueriesOnly) it.with(trustUntil = if (minutes <= 0) 0L else System.currentTimeMillis() + minutes.coerceAtMost(24 * 60) * 60_000L) else it })
 }

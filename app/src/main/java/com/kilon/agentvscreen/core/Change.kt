@@ -90,6 +90,31 @@ object Change {
     }
     const val LOCAL_CHANGED = 0.2
 
+    /** Identity-sensitive observations cannot tolerate sampling, a small edit or an unknown frame. */
+    internal fun identical(a: Bitmap, b: Bitmap?): Boolean =
+        b != null && !a.isRecycled && !b.isRecycled && (a === b || runCatching { a.sameAs(b) }.getOrDefault(false))
+
+    /**
+     * 2.1.0-beta1: every pixel inside [regions] is the same, and the rest of the picture changed no more than
+     * [rest]. A result field's own boxes may not change at all; a clock or a spinner elsewhere on the page may.
+     */
+    internal fun identicalIn(a: Bitmap, b: Bitmap?, regions: List<Rect>, rest: Level = Level.SETTLED): Boolean {
+        if (b == null || a.isRecycled || b.isRecycled || a.width != b.width || a.height != b.height) return false
+        if (a === b) return true
+        for (region in regions) {
+            val r = VPixels.clip(region, a.width, a.height)
+            if (r.width() <= 0 || r.height() <= 0) return false
+            val w = r.width()
+            val rowA = IntArray(w); val rowB = IntArray(w)
+            for (y in r.top until r.bottom) {
+                a.getPixels(rowA, 0, w, r.left, y, w, 1)
+                b.getPixels(rowB, 0, w, r.left, y, w, 1)
+                if (!rowA.contentEquals(rowB)) return false
+            }
+        }
+        return same(a, b, rest, skip = regions)
+    }
+
     /** [a] and [b] are the same at [level] (false when they cannot be compared). */
     fun same(a: Bitmap?, b: Bitmap?, level: Level, region: Rect? = null, skip: List<Rect> = emptyList()): Boolean =
         ratio(a, b, region, skip).let { it >= 0.0 && it <= level.max }

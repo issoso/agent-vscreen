@@ -165,13 +165,14 @@ handoff park <应用>：把副屏任务移到隐藏的停放屏；handoff unpark
 
 权限范围: `system`（list 只需 look）
 
-### `ask "<问题>" [--point] [--area] [--choose <甲|乙|丙>] [--text] [--wait <时长>] [--async]`
+### `ask "<问题>" [--point] [--area] [--field] [--choose <甲|乙|丙>] [--text] [--wait <时长>] [--async]`
 
 在手机上问用户（通知 + App 首页），等用户回答。默认 --point：用户在副屏的画面上点一下“你说的是哪个”，返回副屏坐标和那里的元素（#N）。说不清位置时用它，比文字描述准。
 回答的是事实，不是许可：付款等仍按手机确认走。
 
 - `--point` 在画面上点一下（默认）
 - `--area` 在画面上框一块，返回框和框里的元素
+- `--field` 圈选值、同行标签和页面标识，确认后返回 field，可在同一会话中重读 10 分钟
 - `--choose <甲|乙|丙>` 从 2–8 个选项里选一个
 - `--text` 写一句话回答
 - `--wait <时长>` 最多等多久（默认 50s，最长 5m；没答复是 ASK_PENDING，之后重发同一条 ask 取答案）
@@ -221,7 +222,7 @@ handoff park <应用>：把副屏任务移到隐藏的停放屏；handoff unpark
 
 权限范围: `look` · 在副屏队列里执行
 
-### `look [x1,y1,x2,y2] [--last <时长>] [--from <时间>] [--to <时间>] [--count <张数>] [--every <间隔>] [--page <页>] [--detail <清晰度>] [--layout <排法>] [--marks <on|off>]`
+### `look [x1,y1,x2,y2] [--last <时长>] [--from <时间>] [--to <时间>] [--count <张数>] [--every <间隔>] [--page <页>] [--detail <清晰度>] [--layout <排法>] [--marks <on|off>] [--field <编号>]`
 
 主动要图：不带参数是现在的画面；带区域是放大那一块；带 --last/--from/--count 是回看录像（每个动作前一张、圈出点的位置）。可以要更清楚、换排法、关掉标注、翻页。每次最多 8 张图、合计约 3 MB，多的用 --page 翻。
 
@@ -234,6 +235,7 @@ handoff park <应用>：把副屏任务移到隐藏的停放屏；handoff unpark
 - `--detail <清晰度>` low、normal（默认）或 high
 - `--layout <排法>` auto（默认）、single（一帧一张）、strip（一行 6 帧）或 3x4
 - `--marks <on|off>` 图上的标尺和点击圈（默认 on）
+- `--field <编号>` 用 ask --field 返回的 id 重读一项结果，不可和图片参数合用
 
 权限范围: `look` · 在副屏队列里执行
 
@@ -382,6 +384,7 @@ look x1,y1,x2,y2 的旧写法：放大看一块区域（图边上标着副屏坐
 | `METHOD` | `fix_command` | 这个地址要用另一种 HTTP 方法。 |
 | `NOT_ALLOWED` | `ask_user` | 其它设备访问没有打开或没有登录。 |
 | `NO_SHOT` | `look` | 这张截图已经不在了（只留最近 300 张，副屏释放时清空）。重新看一眼。 |
+| `UNAVAILABLE` | `ask_user` | 私人查询：这项查询、请求或结果现在不可用（未开放、已过期、被拒绝或手机用户还没分享）。不要自动重跑，告诉用户。 |
 | `PEER_DENIED` | `ask_user` | 这台设备不在用户的允许名单里。 |
 | `REPLAYED` | `fix_command` | 这个签名请求已经收到过一次。每个请求用新的 Nonce。 |
 | `BODY_TOO_LARGE` | `fix_command` | 请求体太大（上限 1 MB）。 |
@@ -558,13 +561,14 @@ app sound: list shows the apps silent now (and by whom), the ones muted by hand,
 
 scope: `system` (list needs look only)
 
-### `ask "<question>" [--point] [--area] [--choose <A|B|C>] [--text] [--wait <duration>] [--async]`
+### `ask "<question>" [--point] [--area] [--field] [--choose <A|B|C>] [--text] [--wait <duration>] [--async]`
 
 ask the user on the phone (notification + the app's home page) and wait for the answer. Default --point: the user taps "the one I mean" on the screen's picture; you get the screen point and the element there (#N). Use it when a place is hard to put into words.
 An answer is information, not permission: payments still need the phone's confirmation.
 
 - `--point` tap once on the picture (default)
 - `--area` drag a box on the picture; returns the box and the elements in it
+- `--field` select a value, row label and page marker. Confirm to return field for ten minutes of reads in this session
 - `--choose <A|B|C>` choose one of 2–8 options
 - `--text` answer with a line of text
 - `--wait <duration>` how long to wait (default 50s, at most 5m; no answer is ASK_PENDING, send the same ask again later for the answer)
@@ -614,7 +618,7 @@ find color spots locally (no model), listing centers and a marked picture.
 
 scope: `look` · runs in the screen queue
 
-### `look [x1,y1,x2,y2] [--last <duration>] [--from <time>] [--to <time>] [--count <count>] [--every <interval>] [--page <page>] [--detail <detail>] [--layout <layout>] [--marks <on|off>]`
+### `look [x1,y1,x2,y2] [--last <duration>] [--from <time>] [--to <time>] [--count <count>] [--every <interval>] [--page <page>] [--detail <detail>] [--layout <layout>] [--marks <on|off>] [--field <id>]`
 
 ask for pictures: no argument is the screen now; a region zooms into it; --last/--from/--count looks back at the recording (one frame before each action, touches circled). Ask for more detail, another layout, no marks, or the next page. At most 8 pictures, about 3 MB a reply; --page for more.
 
@@ -627,6 +631,7 @@ ask for pictures: no argument is the screen now; a region zooms into it; --last/
 - `--detail <detail>` low, normal (default) or high
 - `--layout <layout>` auto (default), single (one frame each), strip (6 in a row) or 3x4
 - `--marks <on|off>` ruler and touch circles on the picture (default on)
+- `--field <id>` read one result using the id returned by ask --field. Use alone without picture options
 
 scope: `look` · runs in the screen queue
 
@@ -775,6 +780,7 @@ scope: `look`
 | `METHOD` | `fix_command` | This address needs another HTTP method. |
 | `NOT_ALLOWED` | `ask_user` | Access from other devices is off or not signed in. |
 | `NO_SHOT` | `look` | That screenshot is gone (only the last 300 are kept; they are cleared when the screen is released). Look again. |
+| `UNAVAILABLE` | `ask_user` | Private queries: the query, request or result is not available now (not exposed, expired, declined or not shared by the phone user yet). Do not rerun it automatically; tell the user. |
 | `PEER_DENIED` | `ask_user` | This device is not on the user's allow list. |
 | `REPLAYED` | `fix_command` | This signed request was already received once. Use a fresh nonce for every request. |
 | `BODY_TOO_LARGE` | `fix_command` | The request body is too large (at most 1 MB). |

@@ -85,11 +85,14 @@ object Control {
      * Tell the screen service about the change just made, in order with the user's touches (one serial thread), so
      * the user's first finger lands only after the agent's gesture in flight was cancelled.
      */
-    internal fun fence(displayId: Int?, e: Long, agentAllowed: Boolean) {
-        displayId ?: return
+    internal fun fence(displayId: Int?, e: Long, agentAllowed: Boolean, complete: ((Boolean) -> Unit)? = null) {
+        if (displayId == null) { complete?.invoke(false); return }
         UserTouch.inOrder {
-            VScreenRemoteDisplay.fence(displayId, e, agentAllowed)
-                .onFailure { com.kilon.agentvscreen.host.AppLogger.warning("Control", "fence $displayId failed: ${it.message}") }
+            // A control change can be enqueued late. It must never re-enable a stopped screen.
+            if (epoch != e) { complete?.invoke(false); return@inOrder }
+            val result = runCatching { VScreenRemoteDisplay.fence(displayId, e, agentAllowed).getOrThrow() }
+            result.onFailure { com.kilon.agentvscreen.host.AppLogger.warning("Control", "fence $displayId failed: ${it.message}") }
+            complete?.invoke(result.isSuccess && epoch == e)
         }
     }
 }

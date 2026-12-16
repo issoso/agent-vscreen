@@ -83,6 +83,15 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
         }
         @Volatile internal var queueHolder: String? = null
 
+        /** Local Compose caller only; no synthetic remote identity and no separate writer queue. */
+        internal fun <T> localQueryQueue(cancelled: () -> Boolean, block: () -> T): T {
+            check(Call.current() == null && !screenQueue.isHeldByCurrentThread)
+            awaitScreenLock(screenQueue, 2_000L, cancelled)
+            queueHolder = "local query"
+            try { return block() } finally { queueHolder = null; screenQueue.unlock() }
+        }
+
+
         /** Drop everything remembered about [displayId] (called when BackgroundOperation releases it). */
         internal fun forgetDisplay(displayId: Int) {
             ActHold.unholdNow("display_released")
@@ -267,6 +276,8 @@ class VScreenOffloadHandler(internal val context: Context) : NativeOffloadHandle
             if ('=' !in t && kind == VScreenOptions.Kind.VALUE && (next == null || next.startsWith("--")))
                 throw ActionError("INVALID_ARGS", run { val got = next ?: tr(S.vscreen_offload_handler_the_end); tr(S.vscreen_offload_handler_needs_a_value_after_it, key, got) })
         }
+        // A malformed field request must not open a screenshot path or prompt for a new permission.
+        if (sub == "look" && "field" in given) fieldKey(VScreenOptions.args(sub, rest))
     }
 
     /** Options of [sub], from the command table (null: no such command or no options). */

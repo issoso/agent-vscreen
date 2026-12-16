@@ -579,7 +579,7 @@ object StrongConfirm {
         clientVerifiedDomain: String? = null,
     ): Request {
         // 2.0.0-beta8 (feedback 2): the pairing card offers levels; operate in the OAuth grant opens careful / free.
-        val safeScopes = if ("operate" in selectableScopes) Tokens.PUBLIC_LEVELS else listOf(Tokens.LOOK)
+        val safeScopes = if ("operate" in selectableScopes) Tokens.PUBLIC_PAIRING_OPTIONS else listOf(Tokens.LOOK, Tokens.PRIVATE_QUERIES)
         val key = "PUBLIC_PAIRING:$pairingId"
         val now = clock()
         val req = synchronized(lock) {
@@ -999,8 +999,9 @@ object StrongConfirm {
             Audit.consent(req.tokenName, "-", "${req.commandName} — ${req.detail}", "allowed ($by, ${chosen.key})")
         }
         if (req.onApproveWithScope != null) {
-            val allowed = req.selectableScopes.filter { it in Tokens.PUBLIC_LEVELS }.ifEmpty { listOf(Tokens.LOOK) }
-            val granted = Tokens.levelOf(chosenScope)?.takeIf { it in allowed } ?: req.defaultScope.takeIf { it in allowed } ?: Tokens.LOOK
+            val allowed = req.selectableScopes.filter { it in Tokens.PUBLIC_PAIRING_OPTIONS }.ifEmpty { listOf(Tokens.LOOK) }
+            val choice = if (chosenScope == Tokens.PRIVATE_QUERIES) chosenScope else Tokens.levelOf(chosenScope)
+            val granted = choice?.takeIf { it in allowed } ?: req.defaultScope.takeIf { it in allowed } ?: Tokens.LOOK
             runCatching { req.onApproveWithScope.invoke(granted) }
                 .onFailure { AppLogger.warning("StrongConfirm", "onApproveWithScope failed: ${it.message}") }
         } else {

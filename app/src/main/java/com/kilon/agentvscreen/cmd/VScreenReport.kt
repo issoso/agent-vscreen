@@ -58,7 +58,9 @@ internal data class El(val n: Int, val text: String, val box: Rect, val fromA11y
                        /** 2.0.0-beta8 (L.3): non-clickable text inside a Toolbar/ActionBar container, preferred for page titles. */
                        val toolbarTitle: Boolean = false,
                        /** 2.0.0-beta16 (Item 5): bounds of plain child accessibility text nodes absorbed into this container. */
-                       val textBoxes: List<Rect> = emptyList()) {
+                       val textBoxes: List<Rect> = emptyList(),
+                       /** 2.1.0-beta1: the app that owns the node (result fields only; null elsewhere). */
+                       val pkg: String? = null) {
     val placeholder: Boolean get() = kind != ElKind.TEXT
     /** Nothing can be done with it: plain words. */
     val plain: Boolean get() = !clickable && !editable && !scrollable && checked == null && !password
@@ -203,7 +205,7 @@ internal fun timeHintPart(sinceLastMs: Long?): String {
 // ── elements ─────────────────────────────────────────────────────────
 
 /** The accessibility side of the elements (no OCR): what nodes say, where, and what can be done with them (n = 0). */
-internal fun a11yRaw(d: VScreenDisplay): List<El> {
+internal fun a11yRaw(d: VScreenDisplay, keepCells: Boolean = false): List<El> {
     val raw = ArrayList<El>()
     val screenArea = d.width.toLong() * d.height
     // 1.1: a clickable container with no words of its own (a list row, a card, a search box drawn by the app) takes the
@@ -212,9 +214,15 @@ internal fun a11yRaw(d: VScreenDisplay): List<El> {
     // button); big wordless wrappers are layout, not targets. Its view id (stable across rotating placeholder
     // words) is shown when the app gives one.
     fun walk(node: com.kilon.agentvscreen.core.A11yTree.Node, inToolbar: Boolean = false) {
-        if (raw.size > 400) return
+        if (!keepCells && raw.size > 400) return
         val n = node.info
         val visible = node.visible
+        // A partial walk (a WebView still building its tree) may have skipped a second matching label or
+        // an input mask: nothing inside it is read, the rest of the page still is.
+        if (keepCells && n.childCount != node.children.size) {
+            if (visible) raw += El(0, "", d.toFrame(node.box), true, password = true, kind = ElKind.NO_TEXT)
+            return
+        }
         val text = if (visible) node.words?.takeIf { !isJunkLabel(it) } else null
         val actionable = n.isClickable || n.isEditable || n.isCheckable || n.isScrollable
         // 1.4.0-beta13 (test L18a): the system gives bounds in INPUT space; everything we read, show and tap is in the
@@ -227,6 +235,18 @@ internal fun a11yRaw(d: VScreenDisplay): List<El> {
         val start = raw.size
         val nextToolbar = inToolbar || (node.className?.let { it.contains("Toolbar", ignoreCase = true) || it.contains("ActionBar", ignoreCase = true) } == true)
         node.children.forEach { walk(it, nextToolbar) }
+        if (keepCells && visible && !b.isEmpty) {
+            val search = n.isClickable && ((n.viewIdResourceName?.substringAfterLast('/') ?: "") +
+                " " + (n.className ?: "")).contains("search", ignoreCase = true)
+            val clipped = text != null && !n.isScrollable &&
+                (b.left < 0 || b.top < 0 || b.right > d.width || b.bottom > d.height)
+            if (n.isPassword || n.isEditable || search || clipped) {
+                // Do not read excluded cells, even when a partial input or visible fragment has OCR.
+                raw += El(0, "", b, true, password = true, kind = ElKind.NO_TEXT)
+                return
+            }
+        }
+        val pkg = if (keepCells) n.packageName?.toString() else null
         if (!inside || !(text != null || (actionable && !big) || n.isEditable)) return
         var words: Pair<ElKind, String>? = text?.let { tidy(it) }
         var absorbedInner = false
@@ -235,9 +255,10 @@ internal fun a11yRaw(d: VScreenDisplay): List<El> {
             // Plain words drawn inside this tappable node (not inside a tappable child of it).
             val inner = (start until raw.size).filter { i -> raw[i].let { it.plain && !it.placeholder && b.contains(it.box.centerX(), it.box.centerY()) } }
             if (inner.isNotEmpty()) {
-                words = ElKind.TEXT to inner.map { raw[it].text }.distinct().joinToString(" · ").let { if (it.length > 60) it.take(58) + "…" else it }
+                words = ElKind.TEXT to containerWords(inner.map { raw[it].text })
                 absorbedBoxes = inner.map { Rect(raw[it].box) }
-                inner.asReversed().forEach { raw.removeAt(it) }
+                // Result fields keep the inner words as their own cells: the container is only a route target.
+                if (!keepCells) inner.asReversed().forEach { raw.removeAt(it) }
                 absorbedInner = true
             }
         }
@@ -256,14 +277,19 @@ internal fun a11yRaw(d: VScreenDisplay): List<El> {
             iconButton = node.isIconButton && !absorbedInner,
             heading = node.heading,
             toolbarTitle = inToolbar && !n.isClickable && node.hasText,
-            textBoxes = absorbedBoxes))
+            textBoxes = absorbedBoxes, pkg = pkg))
     }
     com.kilon.agentvscreen.core.A11yTree.snapshot(d.displayId).roots.forEach { walk(it, false) }
+    // A nearby text node is not proof that a duplicated field or exclusion mask is redundant.
+    if (keepCells) return raw.distinctBy { listOf(it.key, it.box, it.password, it.editable, it.search) }
     // Same element at (nearly) the same place: once.
     val out = ArrayList<El>()
     for (r in raw) if (out.none { it.key == r.key && Math.abs(it.box.centerX() - r.box.centerX()) <= 20 && Math.abs(it.box.centerY() - r.box.centerY()) <= 20 }) out += r
     return out
 }
+/** The name a tappable container takes from the plain words inside it, the same in reports, lessons and routes. */
+internal fun containerWords(texts: List<String>): String =
+    texts.distinct().joinToString(" · ").let { if (it.length > 60) it.take(58) + "…" else it }
 /** Internal names that are not words on the screen: hex hashes, code identifiers (virtualNode). */
 private val HEXISH = Regex("^[0-9a-fA-F]{5,}$")
 private val CODE_ID = Regex("^[a-z]{3,}[A-Z][a-z]+[A-Za-z0-9]*$")
@@ -483,8 +509,8 @@ private val snapPool = java.util.concurrent.Executors.newCachedThreadPool { r ->
  *  - The accessibility walk and the foreground lookup run in parallel with the OCR.
  *  - If the picture changed while it was being read (a page still fading in), it is read once more.
  */
-internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 100L): Snap {
-    VScreenPerception.ensure(d)
+internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 100L, fields: Boolean = false): Snap {
+    if (!fields) VScreenPerception.ensure(d)
     var attempt = 0
     while (true) {
         val t0 = SystemClock.elapsedRealtime()
@@ -492,39 +518,55 @@ internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 1
         d.awaitFrameAfter(t0, freshMs)
         val fv = d.latestWithVersion()
         val frameEpochMs = System.currentTimeMillis()
-        val a11yF = snapPool.submit<List<El>> { runCatching { a11yRaw(d) }.getOrDefault(emptyList()) }
+        val a11yF = snapPool.submit<List<El>> { a11yRaw(d, keepCells = fields) }
+        fun readTree(): List<El> = try {
+            a11yF.get(3, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            // An intentionally empty tree permits OCR. A failed walk may have lost privacy masks.
+            if (fields) throw BackgroundOperation.ActionError("NO_FRAME", tr(S.field_unavailable))
+            emptyList()
+        }
         val actF = snapPool.submit<String?> { runCatching { VScreenShell.topActivity(d.displayId) }.getOrNull() }
         // 2.0.0-beta8 (D): the optional detector runs concurrently with OCR on the shared non-spinning ORT thread pool.
-        val iconsF = if (fv != null && com.kilon.agentvscreen.core.VScreenDetector.active())
+        val iconsF = if (!fields && fv != null && com.kilon.agentvscreen.core.VScreenDetector.active())
             snapPool.submit<List<Rect>?> { runCatching { com.kilon.agentvscreen.core.VScreenDetector.detectFrame(d.displayId, fv.first, fv.second)?.map { it.box } }.getOrNull() } else null
         var reused = false
         var problem: String? = null
         var fellBack: String? = null
         val items: List<VScreenOcr.Item>? = if (fv == null) null else {
-            VScreenPerception.readingFor(d.displayId, fv.first, fv.second)?.let { reused = true; it.items }
-                ?: runCatching { VScreenOcr.recognize(d.displayId, fv.first, fv.second, accurate = VScreenOcr.accurateEnabled()) }
+            // Result fields need the exact frame, even for a one-digit change below the page threshold.
+            (if (fields) null else VScreenPerception.readingFor(d.displayId, fv.first, fv.second))?.let { reused = true; it.items }
+                ?: runCatching { VScreenOcr.recognize(d.displayId, fv.first, fv.second, accurate = VScreenOcr.accurateEnabled(), exactFrame = fields) }
                     .getOrElse { t -> VScreenOcr.Result(emptyList(), d.displayId, fv.second, 0L, "${t.javaClass.simpleName}: ${t.message}") }
                     .also { r -> problem = r.error?.let { e -> VScreenOcr.downLine(e) }; fellBack = r.fallback }
                     .takeIf { it.error == null }?.let { r ->
-                        val a11yList = runCatching { a11yF.get(3, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList())
+                        // A picker preview or a single-field read is not a new general screen report.
+                        if (fields) return@let r.items
+                        val a11yList = readTree()
                         val a11yBoxes = HashMap<String, Rect>()
                         for (el in a11yList) if (!el.placeholder) a11yBoxes.putIfAbsent(VScreenOcr.norm(el.text), el.box)
                         VScreenPerception.offerReading(d.displayId, fv.first, fv.second, r, a11yList.map { it.label }, a11yBoxes, frameEpochMs)
                         r.items
                     }
         }
-        val raw = runCatching { a11yF.get(3, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList())
+        val raw = readTree()
         val act = runCatching { actF.get(3, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull()
         val after = d.latestWithVersion()
-        val mask = VScreenPerception.mask(d.displayId)
-        if (attempt == 0 && fv != null && after != null && after.second != fv.second && !samePicture(fv.first, after.first, mask)) { attempt++; continue }
-        if (fv != null && items != null && (after == null || after.second == fv.second || samePicture(fv.first, after.first, mask))) {
+        val mask = if (fields) null else VScreenPerception.mask(d.displayId)
+        if (attempt == 0 && fv != null && after != null && after.second != fv.second) {
+            val same = if (fields) com.kilon.agentvscreen.core.Change.identical(fv.first, after.first)
+                else samePicture(fv.first, after.first, mask)
+            if (!same) { attempt++; continue }
+        }
+        if (!fields && fv != null && items != null && (after == null || after.second == fv.second || samePicture(fv.first, after.first, mask))) {
             VScreenPerception.confirmLatest(d.displayId)
         }
         val stale = staleFrameNote(d.lastFrameAtMs, t0, SystemClock.elapsedRealtime(),
             com.kilon.agentvscreen.core.VScreenAwake.stateOf(d)?.let { it == android.view.Display.STATE_ON }, d.parked)
         val icons = iconsF?.let { f -> runCatching { f.get(3, java.util.concurrent.TimeUnit.SECONDS) }.getOrNull() }
-        return Snap(fv?.first, fv?.second ?: -1L, items, mergeElements(d, raw, items?.let { VScreenPerception.still(it, mask) }, icons), act, reused, mask,
+        val visible = items?.let { VScreenPerception.still(it, mask) }
+        val elements = if (fields) fieldElements(d.height, raw, visible, act?.substringBefore('/')) else mergeElements(d, raw, visible, icons)
+        return Snap(fv?.first, fv?.second ?: -1L, items, elements, act, reused, mask,
             problem ?: VScreenOcr.downLine(null), fellBack, stale)
     }
 }

@@ -67,6 +67,7 @@ internal fun OffloadArgs.marks(): Boolean = when (get("marks")?.lowercase()) { n
 
 /** `look [x1,y1,x2,y2] [--last|--from|--to|--count|--every|--page] [--detail] [--layout] [--marks]`. [as]: zoom or frames when called by their old names. */
 internal fun VScreenOffloadHandler.lookCmd(sid: String?, args: OffloadArgs, `as`: String = "look"): NativeOffloadResult {
+    if (args.hasFlag("field") || args.get("field") != null) return readField(sid, args)
     val region = args.positional.firstOrNull()
     // A positional that is not a region is named as such, not mistaken for one (beta2: `--layout grid 3x4`).
     if (region != null && !REGION.matches(region.replace(" ", "")))

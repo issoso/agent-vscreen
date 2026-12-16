@@ -201,8 +201,10 @@ fun ConnectPage(tab: Boolean = false, bottom: androidx.compose.ui.unit.Dp = 0.dp
     if (editPort) PortDialog(onDone = { editPort = false; portShown = ApiConfig.port; refreshed++ })
 }
 
-internal fun levelLabel(level: String): String = com.kilon.agentvscreen.api.Policy.levelTitle(level)
-internal fun levelHint(level: String): String = com.kilon.agentvscreen.api.Policy.levelHint(level)
+internal fun levelLabel(level: String): String = if (level == com.kilon.agentvscreen.api.Tokens.PRIVATE_QUERIES)
+    tr(S.private_pairing_level) else com.kilon.agentvscreen.api.Policy.levelTitle(level)
+internal fun levelHint(level: String): String = if (level == com.kilon.agentvscreen.api.Tokens.PRIVATE_QUERIES)
+    tr(S.private_pairing_hint) else com.kilon.agentvscreen.api.Policy.levelHint(level)
 
 /**
  * 2.0.0-beta8 (rainbow 00:52): an agent's table, one row per class of action, three choices per row. Rows changed
@@ -679,7 +681,11 @@ fun AgentPage(id: String) {
             }
         }
         AgentNow(id)
-        if (token != null) {
+        if (token?.privateQueriesOnly == true) {
+            Group(tr(S.connect_permission_level)) {
+                BasicComponent(title = tr(S.private_pairing_level), summary = tr(S.private_pairing_hint))
+            }
+        } else if (token != null) {
             val T = com.kilon.agentvscreen.api.Tokens
             val allowed = if (token.publicOnly) T.PUBLIC_LEVELS else T.LEVELS
             /** Apply a new table: narrower or equal at once, anything wider with a fingerprint. */

@@ -247,6 +247,9 @@ object TaskLog {
     fun onCommand(session: String, token: String, argv: List<String>, code: String, exit: Int, ms: Long = 0L, output: String = "",
                   res: com.kilon.agentvscreen.cmd.NativeOffloadResult? = null) {
         val sub = argv.firstOrNull() ?: return
+        // Field selection is ephemeral. Do not copy the answer or its screen into the replay log.
+        if (res?.data?.optJSONObject("result")?.has("field") == true) return // also covers async task collection
+        if (sub in setOf("ask", "look") && argv.any { it == "--field" || it.startsWith("--field=") }) return
         if (sub in setOf("status", "guide", "help", "remembered", "events", "diag", "version")) return
         val now = System.currentTimeMillis()
         // 1.4.0-beta5 (test: home said "running" after release / stop): the log hears of a command after it ran, so

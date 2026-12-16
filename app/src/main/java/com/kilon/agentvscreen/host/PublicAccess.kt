@@ -630,6 +630,7 @@ object PublicAccess {
         val app = ctx.applicationContext
         val wasOn = _enabled.value
         _enabled.value = false
+        com.kilon.agentvscreen.api.PrivateQueries.stop()
         closePairingWindow()
         prefs?.edit()?.putBoolean(KEY_ENABLED, false)?.apply()
         stopTunnels("disabled: $why")

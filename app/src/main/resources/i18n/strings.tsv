@@ -692,6 +692,23 @@ detector_unavailable	ui	不可用	Unavailable	利用不可	No disponible
 event_hub_and_broadcast_to	agent	，并广播给 {0}	 and broadcast to {0}
 event_hub_queued_for_session_collect_with	agent	已放进会话 {0} 的事件队列（vscreen events 取）	Queued for session {0} (collect with vscreen events)
 event_hub_unavailable	ui	事件存储暂不可用。	Event storage is unavailable.	イベントの保存領域を利用できません。	El almacenamiento de eventos no está disponible por ahora.
+field_ambiguous	ui	有多个匹配，请选一个唯一的结果和标签。	More than one match. Choose a result and label that appear only once.	一致するものが複数あります。一つしかない結果とラベルを選んでください。	Hay varias coincidencias. Elige un resultado y una etiqueta que aparezcan una sola vez.
+field_changed	ui	页面、会话或副屏变了，或这次圈选已过期。请重新圈选。	The page, session or background screen changed, or this selection expired. Select again.	ページ、セッション、バックグラウンド画面が変わったか、この選択が期限切れです。選び直してください。	Cambió la página, la sesión o la pantalla en segundo plano, o la selección caducó. Vuelve a seleccionar.
+field_consent	ui	发送标签、结果和读取方式，不发图片和页面标识。提问的 agent 在本会话、这块副屏上 10 分钟内可以重读这一项。	Sends the label, the value and how it was read, not the picture or the page marker. The agent that asked can read this result again in this session on this background screen for 10 minutes.	ラベル、値、読み取り方法を送ります。画像やページの目印は送りません。質問したエージェントは、このセッションとバックグラウンド画面で 10 分間この結果を読み直せます。	Se envían la etiqueta, el valor y cómo se leyó, no la imagen ni el marcador de página. El agente que preguntó puede volver a leer este resultado en esta sesión y esta pantalla en segundo plano durante 10 minutos.
+field_label	ui	2/3  已选「{0}」。点同一行左边的标签。	2/3  Selected "{0}". Tap the label to its left on the same row.	2/3  「{0}」を選びました。同じ行の左にあるラベルをタップします。	2/3  Seleccionaste «{0}». Toca la etiqueta a su izquierda en la misma fila.
+field_local	ui	圈选结果 · 只在本机	Select a result · stays on this phone	結果を選ぶ · この端末内のみ	Seleccionar un resultado · solo en este teléfono
+field_missing	ui	没有找到唯一的结果。检查页面标识和同一行的标签。	The result was not found. Check the page marker and the label on its row.	結果が見つかりません。ページの目印と同じ行のラベルを確認してください。	No se encontró el resultado. Comprueba el marcador de página y la etiqueta de su fila.
+field_new_value	ui	结果变了，请核对新值。	The value changed. Check the new value.	値が変わりました。新しい値を確認してください。	El valor cambió. Comprueba el nuevo valor.
+field_notify	ui	打开副屏，圈选并核对一项结果。	Open the background screen to select and check a result.	バックグラウンド画面を開き、結果を選んで確認してください。	Abre la pantalla en segundo plano para seleccionar y comprobar un resultado.
+field_page	ui	3/3  点「{0}」上方能认出这一页的文字，比如楼层名。	3/3  Tap text above "{0}" that tells this page apart, such as a floor name.	3/3  「{0}」の上にある、このページを見分けられる文字（階の名前など）をタップします。	3/3  Toca el texto encima de «{0}» que identifica esta página, como el nombre de una planta.
+field_page_section	ui	结果和标签之间的内容变了，可能不是同一栏。请重新核对。	What lies between the label and the page marker changed, so this may be another section. Review it again.	ラベルとページの目印の間の内容が変わったため、別の欄かもしれません。確認し直してください。	Cambió lo que hay entre la etiqueta y el marcador de página; puede ser otra sección. Revísalo de nuevo.
+field_pick	ui	圈选结果	Select a result	結果を選ぶ	Seleccionar un resultado
+field_preview	ui	{0}  ·  {1}	{0}  ·  {1}	{0}  ·  {1}	{0}  ·  {1}
+field_read	ui	重新读取	Read again	読み直す	Volver a leer
+field_reset	ui	重选	Start over	選び直す	Empezar de nuevo
+field_unavailable	ui	这一画面没法安全读取。回到副屏上能读取的页面。	This picture cannot be read safely. Go back to a readable page on the background screen.	この画面は安全に読み取れません。バックグラウンド画面で読み取れるページに戻ってください。	Esta imagen no se puede leer con seguridad. Vuelve a una página legible en la pantalla en segundo plano.
+field_usage	agent	look --field <编号> 单独用，不能和截图、回放参数一起用。	Use look --field <id> alone, without picture or replay options.
+field_value	ui	1/3  在定格的画面上点一下或框住一个结果。	1/3  Tap or box one result on this still picture.	1/3  静止した画面で結果を一つタップするか、枠で囲みます。	1/3  Toca o encuadra un resultado en esta imagen fija.
 fullscreen_activity_background_screen	ui	后台副屏	Background screen	バックグラウンド画面	Pantalla en segundo plano
 fullscreen_activity_background_screen_closed_cannot_record	ui	副屏已关闭，无法重新录制	Background screen closed; cannot record again	バックグラウンド画面が閉じているため再記録できません	Pantalla en segundo plano cerrada; no se puede volver a grabar
 fullscreen_activity_close_screen	ui	关闭副屏	Close screen	画面を閉じる	Cerrar pantalla
@@ -848,6 +865,57 @@ liveness_unknown_reason	ui	原因未知	unknown reason	理由不明	motivo desco
 liveness_vivo_high_background_power_use	ui	vivo 后台高耗电	vivo High background power use	vivo の高バックグラウンド電力消費	vivo: Consumo elevado en segundo plano
 liveness_with_the_screen_on_the	ui	亮屏时系统在后台冻结过本应用 {0} 次（最近一次 {1} 秒）：冻结期间 agent 的命令会一直等，直到你打开本应用。	With the screen on, the system froze this app in the background {0} times (last time {1} s): while frozen, the agent's commands wait until you open this app.	画面オンのまま、システムがこのアプリをバックグラウンドで{0}回凍結しました（最後は{1}秒）。凍結中は、このアプリを開くまでエージェントのコマンドが待たされます。	Con la pantalla encendida, el sistema congeló esta aplicación en segundo plano {0} veces (la última hace {1} s). Mientras está congelada, los comandos del agente quedan en espera hasta que abras esta aplicación.
 liveness_xiaomi_autostart	ui	小米 自启动管理	Xiaomi Autostart	Xiaomi の自動起動	Xiaomi: Inicio automático
+local_query_activate	ui	改用版本 {0}	Use revision {0}	版 {0} を使う	Usar la versión {0}
+local_query_add_option	ui	再加一行备选	Add another row	別の行を追加	Añadir otra fila
+local_query_all	ui	全部查询	All queries	すべてのクエリ	Todas las consultas
+local_query_app_updated	ui	应用在保存这项查询后更新过。页面变了的话，查询会停在那一步，可以只修那一步。	The app was updated after this query was saved. If a page changed, the query stops there and you can repair just that step.	このクエリを保存した後にアプリが更新されました。ページが変わっていればクエリはそこで止まり、その手順だけ直せます。	La app se actualizó después de guardar esta consulta. Si alguna página cambió, la consulta se detendrá allí y podrás reparar solo ese paso.
+local_query_cancelled	ui	查询已停止。	The query stopped.	クエリを止めました。	La consulta se detuvo.
+local_query_checked	ui	{0} 核对 · {1}	Checked {0} · {1}	{0} に確認 · {1}	Comprobado {0} · {1}
+local_query_confirm_run	ui	确认刷新	Confirm and refresh	確認して更新	Confirmar y actualizar
+local_query_current_page	ui	只读取当前页，不点按。	Reads the current page only. No taps.	現在のページだけを読み、タップはしません。	Solo lee la página actual. Sin toques.
+local_query_draft_hint	ui	为每一步选一个能认出该页的标题，再圈选最后一页的结果。只保存你选的这些条件，不发给 agent。	For each tap, pick a title that tells its page apart, then select a result on the last page. Only the rules you pick are saved; nothing is sent to an agent.	各タップで、そのページを見分けられる見出しを選び、最後のページで結果を選びます。保存するのは選んだ条件だけで、エージェントには何も送りません。	Para cada toque, elige un título que identifique su página y luego selecciona un resultado en la última página. Solo se guardan las reglas que elijas; no se envía nada a ningún agente.
+local_query_empty	ui	还没有查询。在首页「在副屏打开应用」，接管后示教最多四次文字按钮点按，在保存页另存为查询。	No queries yet. Open an app on the background screen from the home page, take over and record a routine of up to four text-button taps, then save it as a query on the save page.	クエリはまだありません。ホームでバックグラウンド画面にアプリを開き、引き継いで文字ボタンのタップ（最大 4 回）をお手本として記録し、保存ページでクエリとして保存します。	Aún no hay consultas. Abre una app en la pantalla en segundo plano desde la página de inicio, toma el control y graba una rutina de hasta cuatro toques en botones de texto; luego guárdala como consulta en la página de guardado.
+local_query_failed	ui	查询没有完成。	The query did not finish.	クエリは完了しませんでした。	La consulta no terminó.
+local_query_fix_hint	ui	原来的按钮：「{0}」。选当前页的标题和按钮，核对后另存为新版本。这一步不会被点按。	The old button: "{0}". Pick this page's title and button, then save a new revision. This step is not tapped.	以前のボタン：「{0}」。このページの見出しとボタンを選び、新しい版として保存します。この手順はタップしません。	Botón anterior: «{0}». Elige el título y el botón de esta página y guarda una versión nueva. Este paso no se toca.
+local_query_full	ui	最多保存 {0} 项查询。先删除一项。	You can keep up to {0} queries. Delete one first.	保存できるクエリは最大 {0} 件です。先に一つ削除してください。	Puedes guardar hasta {0} consultas. Elimina una primero.
+local_query_full_lesson	ui	查询要保留完整的点按路线，不能跳过或删掉中间的步骤。	A query keeps the whole tap route. Steps in between cannot be skipped or removed.	クエリはタップの経路全体を保ちます。途中の手順は省いたり消したりできません。	Una consulta conserva toda la ruta de toques. No se pueden saltar ni quitar pasos intermedios.
+local_query_halt_at	ui	停在第 {0} 步，已尝试点按 {1} 次。	Stopped at step {0} after {1} tap attempts.	手順 {0} で止まりました。試したタップは {1} 回です。	Se detuvo en el paso {0} tras {1} intentos de toque.
+local_query_ineligible	ui	这次示教不能另存为查询。请在你自己打开的副屏上重新示教：最多四次文字按钮点按，不输入文字，不用手势。	This routine cannot be saved as a query. Record it again on a background screen you opened yourself: up to four text-button taps, no typing, no gestures.	このお手本はクエリとして保存できません。自分で開いたバックグラウンド画面で記録し直してください。文字ボタンのタップは最大 4 回で、文字入力やジェスチャーは使いません。	Esta rutina no se puede guardar como consulta. Vuelve a grabarla en una pantalla en segundo plano que hayas abierto tú: hasta cuatro toques en botones de texto, sin escribir ni gestos.
+local_query_intro	ui	从核对过的起始页手动刷新一项结果。只在你接管的副屏上运行，不发送结果，不在后台或按预约运行。	Refresh a result by hand from a reviewed starting page. Runs only on the background screen you took over; it sends nothing and never runs in the background or on a schedule.	確認済みの開始ページから、結果を手動で更新します。引き継いだバックグラウンド画面でだけ動き、何も送らず、バックグラウンドや予約では動きません。	Actualiza un resultado a mano desde una página de inicio revisada. Solo funciona en la pantalla en segundo plano que controlas; no envía nada ni se ejecuta en segundo plano o con programación.
+local_query_keep_output	ui	保留查找条件	Keep the lookup rule	検索条件を残す	Conservar la regla de búsqueda
+local_query_last_checked	ui	上次成功：{0} · {1}（不是这次的结果）	Last success: {0} · {1} (not from this run)	前回の成功：{0} · {1}（今回の結果ではありません）	Último resultado correcto: {0} · {1} (no es de esta ejecución)
+local_query_marker	ui	页面标题	Page title	ページの見出し	Título de la página
+local_query_name_taken	ui	这个应用已经有一项叫「{0}」的查询。换一个名字。	This app already has a query named "{0}". Choose another name.	このアプリには「{0}」というクエリがすでにあります。別の名前にしてください。	Esta app ya tiene una consulta llamada «{0}». Elige otro nombre.
+local_query_needs_manual	ui	这一步需要另外授权，或可能是敏感操作。请你自己点，查询不会自动点按。	This step needs a separate permission or may be sensitive. Tap it yourself; the query will not.	この手順は別の許可が必要か、機密性のある操作かもしれません。ご自身でタップしてください。クエリはタップしません。	Este paso necesita un permiso aparte o puede ser delicado. Tócalo tú; la consulta no lo hará.
+local_query_not_a_button	ui	没有找到能可靠认出的唯一文字按钮。	No single text button could be found reliably.	確実に見分けられる文字ボタンが一つも見つかりません。	No se encontró de forma fiable un único botón de texto.
+local_query_not_at_start	ui	副屏不在这项查询的起始页，所以一步都没做。先走到起始页再刷新。	The background screen is not on this query's starting page, so nothing was done. Go to the starting page, then refresh.	バックグラウンド画面がこのクエリの開始ページにないため、何もしていません。開始ページに移ってから更新してください。	La pantalla en segundo plano no está en la página de inicio de esta consulta, así que no se hizo nada. Ve a la página de inicio y vuelve a actualizar.
+local_query_option_conflict	ui	备选行要在同一页、标签不同，结果类型和单位相同。	Pick a different label on the same page, with the same kind of result and unit.	同じページで別のラベルを選んでください。結果の種類と単位は同じにします。	Elige otra etiqueta en la misma página, con el mismo tipo de resultado y unidad.
+local_query_own_screen	ui	在你自己接管的副屏上运行。副屏或控制权变了就会停下。	Run it on a background screen you took over. It stops if the screen or control changes.	引き継いだバックグラウンド画面で実行します。画面や操作権が変わると止まります。	Ejecútala en una pantalla en segundo plano que controles. Se detiene si cambia la pantalla o el control.
+local_query_page_not_reached	ui	点按后没有到达下一页。	The next page did not appear after the tap.	タップの後に次のページが表示されませんでした。	La página siguiente no apareció después del toque.
+local_query_pick_output	ui	圈选查询结果	Select the result	結果を選ぶ	Seleccionar el resultado
+local_query_repair_step	ui	只修第 {0} 步	Repair step {0} only	手順 {0} だけ直す	Reparar solo el paso {0}
+local_query_repaired	ui	已保存版本 {0}，原来的版本也保留。查询没有接着运行。	Saved revision {0}; the earlier one is kept. The query did not go on.	版 {0} を保存しました。以前の版も残っています。クエリは続けて実行していません。	Se guardó la versión {0}; la anterior se conserva. La consulta no continuó.
+local_query_restore	ui	其他版本	Other revisions	他の版	Otras versiones
+local_query_result_option	ui	结果行	Result row	結果の行	Fila del resultado
+local_query_run	ui	刷新	Refresh	更新	Actualizar
+local_query_run_consent	ui	这次最多点按 {0} 次，然后核对结果。点按可能改变应用里的内容，请确认上面的步骤都是你要做的。	This run taps up to {0} times, then checks the result. Taps can change things in the app, so make sure the steps above are what you want.	今回は最大 {0} 回タップしてから結果を確認します。タップでアプリの内容が変わることがあるので、上の手順でよいか確認してください。	Esta ejecución toca hasta {0} veces y luego comprueba el resultado. Los toques pueden cambiar cosas en la app, así que confirma que los pasos de arriba son los que quieres.
+local_query_running	ui	正在刷新，随时可以停止。	Refreshing. You can stop at any time.	更新中です。いつでも止められます。	Actualizando. Puedes detenerla en cualquier momento.
+local_query_save	ui	另存为查询	Save as a query	クエリとして保存	Guardar como consulta
+local_query_save_failed	ui	没有完成。检查当前页面、你的选择和手机存储。	Could not finish. Check the current page, your choices and the phone's storage.	完了できませんでした。現在のページ、選んだ内容、端末の空き容量を確認してください。	No se pudo terminar. Comprueba la página actual, lo que elegiste y el almacenamiento del teléfono.
+local_query_save_revision	ui	保存修好的版本	Save the repaired revision	直した版を保存	Guardar la versión reparada
+local_query_saved	ui	已另存为查询。原来的示教还可以另外保存。	Saved as a query. You can still save the routine itself separately.	クエリとして保存しました。お手本そのものも別に保存できます。	Se guardó como consulta. Aún puedes guardar la rutina por separado.
+local_query_set_aside	ui	有 {0} 项查询读不出来，已移到一边，没有删除。其余查询照常可用。	{0} queries could not be read and were moved aside, not deleted. The others work as before.	{0} 件のクエリが読み取れなかったため、削除せずに別に移しました。ほかのクエリは今までどおり使えます。	{0} consultas no se pudieron leer y se apartaron sin eliminarlas. Las demás funcionan como antes.
+local_query_signer_changed	ui	这个应用的签名变了，可能不是原来那个应用。这项查询只能删除。	This app's signature changed, so it may not be the same app. This query can only be deleted.	このアプリの署名が変わったため、同じアプリではないかもしれません。このクエリは削除しかできません。	La firma de esta app cambió, así que puede no ser la misma app. Esta consulta solo se puede eliminar.
+local_query_source_ocr	ui	文字识别	Text recognition	文字認識	Reconocimiento de texto
+local_query_source_tree	ui	无障碍文字	Accessibility text	アクセシビリティの文字	Texto de accesibilidad
+local_query_stale	ui	查询的版本、应用或副屏变了。请重新核对。	The query's revision, the app or the background screen changed. Review it again.	クエリの版、アプリ、またはバックグラウンド画面が変わりました。確認し直してください。	Cambió la versión de la consulta, la app o la pantalla en segundo plano. Revísala de nuevo.
+local_query_step	ui	第 {0} 步：点「{1}」	Step {0}: tap "{1}"	手順 {0}：「{1}」をタップ	Paso {0}: tocar «{1}»
+local_query_target	ui	文字按钮	Text button	文字ボタン	Botón de texto
+local_query_timeout	ui	没能及时核对结果。没有再点一次。	The result could not be checked in time. Nothing was tapped again.	時間内に結果を確認できませんでした。もう一度タップはしていません。	No se pudo comprobar el resultado a tiempo. No se volvió a tocar nada.
+local_query_title	ui	本机查询	Saved queries	保存したクエリ	Consultas guardadas
+local_query_unknown_effect	ui	先看一下副屏现在的样子：已经尝试的点按可能生效了，不会自动再点。	Look at the background screen first: a tap that was attempted may have taken effect, and it is not repeated.	まずバックグラウンド画面を見てください。試したタップは反映されたかもしれず、自動で繰り返すことはありません。	Mira primero la pantalla en segundo plano: un toque intentado pudo surtir efecto y no se repite.
+local_query_version	ui	版本 {0}	Revision {0}	版 {0}	Versión {0}
+local_query_wrong_page	ui	这不是核对过的页面。	This is not the page you reviewed.	確認したページではありません。	Esta no es la página que revisaste.
 look_agent_standby	ui	agent 待机	Agent standby	エージェント待機中	Agente en espera
 look_agent_stopped	ui	已停止 agent	Agent stopped	エージェントは停止中	Agente detenido
 look_agent_working	ui	agent 操作中	Agent working	エージェントが操作中	Agente operando
@@ -1050,6 +1118,41 @@ port_holder_a_system_service_uid	agent	系统服务（uid {0}）	a system servic
 port_holder_agent_vscreen_in_a_parallel	agent	分身或平行空间（用户 {0}）里的 Agent-VScreen	Agent-VScreen in a parallel space or clone (user {0})
 port_holder_an_old_process_of_this	agent	本 App 还没退出的旧进程	an old process of this app that has not exited yet
 port_holder_user	agent	（用户 {0}）	 (user {0})
+private_mcp_check_state	agent	看 structuredContent 里的状态；不会发送屏幕图片，也不会自动重跑。	Read the state in structuredContent. No screen pictures are sent and nothing reruns by itself.
+private_mcp_instructions	agent	这个配对只能用私人查询：列出手机用户开放给你的查询，请求运行一项，再取回用户核对后分享的数值。每次运行和分享都由用户在手机上决定。	This pairing can only use private queries: list the queries the phone user exposed to you, ask for one to run, then collect the number the user checked and chose to share. The user decides each run and each share on the phone.
+private_mcp_list	agent	列出手机用户开放给这个配对的数值查询。没有开放或已过期时为空。	Lists the numeric queries the phone user exposed to this pairing. Empty when none is exposed or the grant expired.
+private_mcp_request	agent	请求运行一项已开放的查询，不会直接操作手机。重试时用同一个 request_id，等用户在手机上处理，不要换新的 ID。	Asks for an exposed query to run; it does not operate the phone. Retry with the same request_id and wait for the user on the phone; do not use a new ID.
+private_mcp_result	agent	查看你这次请求的状态。只有用户核对并分享后才有数值；结果未知时不要自动重跑。	Shows the state of your request. A number comes back only after the user checked and shared it; do not rerun an unknown outcome by yourself.
+private_mcp_unavailable	agent	查询、请求或结果不可用。不要自动重跑，告诉用户。	The query, request or result is not available. Do not rerun it by yourself; tell the user.
+private_pairing_hint	ui	不能看屏，也不能做其他操作。你要另外开放一项数值查询，每次运行和分享都要在手机上同意。	No screen viewing and no other actions. You expose a numeric query separately and agree to each run and each share on the phone.	画面の表示やほかの操作はできません。数値のクエリを別に公開し、実行と共有のたびに端末で同意します。	Sin ver la pantalla ni otras acciones. Expones una consulta numérica por separado y apruebas cada ejecución y cada envío en el teléfono.
+private_pairing_level	ui	仅私人查询	Private queries only	プライベートクエリのみ	Solo consultas privadas
+private_phone_deleted_query	ui	已删除的查询	A deleted query	削除したクエリ	Una consulta eliminada
+private_phone_execute	ui	在这台手机上运行	Run on this phone	この端末で実行	Ejecutar en este teléfono
+private_phone_execute_hint	ui	只在你接管的这块副屏上按上面的步骤运行，结果不会自动发出。	Runs the steps above only on the background screen you took over. The result is not sent by itself.	引き継いだこのバックグラウンド画面でだけ上の手順を実行します。結果が自動で送られることはありません。	Ejecuta los pasos de arriba solo en la pantalla en segundo plano que controlas. El resultado no se envía solo.
+private_phone_grant	ui	开放这项查询	Expose this query	このクエリを公開	Exponer esta consulta
+private_phone_grant_report	ui	向 {3} 开放「{0}」里「{1}」的数值（单位：{2}），30 分钟内最多 5 次请求。对方能看到查询名。	Expose the number in "{1}" from "{0}" (unit: {2}) to {3}, for up to 5 requests in 30 minutes. They can see the query's name.	「{0}」の「{1}」の数値（単位：{2}）を {3} に公開します。30 分間で最大 5 回のリクエストです。相手にはクエリ名が見えます。	Exponer a {3} el número de «{1}» en «{0}» (unidad: {2}), hasta 5 solicitudes en 30 minutos. Verá el nombre de la consulta.
+private_phone_grant_what	ui	私人查询「{0}」 · {1}	Private query "{0}" · {1}	プライベートクエリ「{0}」 · {1}	Consulta privada «{0}» · {1}
+private_phone_history	ui	记录	History	履歴	Historial
+private_phone_history_note	ui	只保存日期、状态和是哪个配对，不保存数值、截图或凭据。结果未知时先在原应用里看一下，不会自动重跑。	Only dates, states and the pairing are kept; never values, pictures or credentials. After an unknown outcome, check the app itself; nothing reruns by itself.	保存するのは日付、状態、ペアリングだけで、値、画像、認証情報は保存しません。結果が不明なときはアプリ自体で確認してください。自動で再実行はしません。	Solo se guardan fechas, estados y la vinculación; nunca valores, imágenes ni credenciales. Si el resultado es incierto, compruébalo en la propia app; nada se repite solo.
+private_phone_intro	ui	只开放你选的一个数值。每次请求都要你在手机上运行，看过结果后再决定是否分享。	Expose only a number you pick. Each request runs on the phone when you say so, and you decide whether to share the value after seeing it.	選んだ数値だけを公開します。リクエストのたびに端末で実行し、結果を見てから共有するか決めます。	Expón solo un número que elijas. Cada solicitud se ejecuta en el teléfono cuando tú lo decides, y decides si compartes el valor después de verlo.
+private_phone_numeric_only	ui	没有可以开放的数值查询。保存查询时圈选一个数值；文字结果不能分享。	There is no numeric query to expose. Select a number when you save a query; text results cannot be shared.	公開できる数値のクエリがありません。クエリを保存するときに数値を選んでください。文字の結果は共有できません。	No hay ninguna consulta numérica para exponer. Selecciona un número al guardar una consulta; los resultados de texto no se pueden compartir.
+private_phone_pair_first	ui	先在公网 MCP 配对时选「仅私人查询」。	First pair a public MCP client with "Private queries only".	まず公開 MCP のペアリングで「プライベートクエリのみ」を選んでください。	Primero vincula un cliente MCP público con «Solo consultas privadas».
+private_phone_pairing	ui	私人查询配对	Private query pairing	プライベートクエリのペアリング	Vinculación de consultas privadas
+private_phone_public_off	ui	公网接入关着，不能开放或运行查询。	Public access is off, so queries cannot be exposed or run.	公開アクセスがオフのため、クエリを公開も実行もできません。	El acceso público está desactivado, así que no se pueden exponer ni ejecutar consultas.
+private_phone_requested	ui	{0} 请求「{1}」里的「{2}」。	{0} asked for "{2}" from "{1}".	{0} が「{1}」の「{2}」を求めています。	{0} pidió «{2}» de «{1}».
+private_phone_review	ui	查看请求	Review the request	リクエストを確認	Revisar la solicitud
+private_phone_share	ui	分享这个数值	Share this number	この数値を共有	Compartir este número
+private_phone_title	ui	私人查询	Private queries	プライベートクエリ	Consultas privadas
+private_phone_unavailable	ui	这一步没有完成。请看下面的当前状态。	This step did not finish. See the current state below.	この操作は完了しませんでした。下の現在の状態を見てください。	Este paso no terminó. Consulta el estado actual abajo.
+private_phone_verify	ui	只会发出：{0} {1}。请先核对。	Only this is sent: {0} {1}. Check it first.	送るのはこれだけです：{0} {1}。先に確認してください。	Solo se envía esto: {0} {1}. Compruébalo primero.
+private_query_need_title	ui	{0} 个私人查询请求	{0} private query requests	プライベートクエリのリクエスト {0} 件	{0} solicitudes de consulta privada
+private_query_notify_title	ui	{0} 请求一项私人查询	{0} asked for a private query	{0} がプライベートクエリを求めています	{0} pidió una consulta privada
+private_query_where	ui	在首页「在副屏打开应用」打开那个应用并接管，再在「本机查询 › 私人查询」里查看。	Open that app on the background screen from the home page and take over, then review it in Saved queries › Private queries.	ホームでそのアプリをバックグラウンド画面に開いて引き継ぎ、「保存したクエリ › プライベートクエリ」で確認します。	Abre esa app en la pantalla en segundo plano desde la página de inicio, toma el control y revísala en Consultas guardadas › Consultas privadas.
+private_state_attempted	ui	已尝试，未核对	Tried, not checked	試行済み・未確認	Intentada, sin comprobar
+private_state_checked	ui	数值已核对	Number checked	数値を確認済み	Número comprobado
+private_state_not_run	ui	没有运行	Not run	未実行	No ejecutada
+private_state_queued	ui	等你在手机上处理	Waiting for you on the phone	端末で対応待ち	Esperando en el teléfono
+private_state_unknown	ui	结果未知	Outcome unknown	結果不明	Resultado incierto
 privileged_agent_vscreen_has_no_permission	ui	Agent-VScreen 尚未获得 {0} 授权	Agent-VScreen has no {0} permission yet	Agent-VScreen にはまだ{0}の権限がありません	Agent-VScreen aún no tiene el permiso de {0}
 privileged_as_shell	ui	（shell 身份）	 (as shell)	（shell として）	 (como shell)
 privileged_not_started_with_root_yet	ui	还没用 root 启动：在 Agent-VScreen 首页的配置里点“用 Root 启动”	Not started with root yet: tap "Start with root" in Agent-VScreen's setup	まだ root で起動していません。Agent-VScreen の設定で「root で起動」をタップしてください	Aún no se inició con root: toca "Iniciar con Root" en la configuración de la pantalla principal de Agent-VScreen
@@ -2106,13 +2209,13 @@ vscreen_args_is_too_small_allowed	agent	--{0} {1} 太小（可用 {2}–{3}）	-
 vscreen_args_write_a_duration_as_500ms	agent	时长写成 500ms / 5s / 30m / 2h（不带单位就是毫秒）：{0}	write a duration as 500ms / 5s / 30m / 2h (no unit means milliseconds): {0}
 vscreen_args_write_as_x1_y1_x2	agent	{0} 写成 x1,y1,x2,y2（收到 {1}）	write {0} as x1,y1,x2,y2 (got {1})
 vscreen_ask_a_question_has_at_most	agent	问题最多 200 字	a question has at most 200 characters
-vscreen_ask_ask_question_point_area_choose	agent	ask "问题" [--point|--area|--choose "甲|乙"|--text]	ask "question" [--point|--area|--choose "A|B"|--text]
+vscreen_ask_ask_question_point_area_choose	agent	ask "问题" [--point|--area|--field|--choose "甲|乙"|--text]	ask "question" [--point|--area|--field|--choose "A|B"|--text]
 vscreen_ask_choose_takes_2_to_8	agent	--choose 给 2 到 8 个选项，用 | 隔开	--choose takes 2 to 8 options separated by |
 vscreen_ask_from_session	agent	来自会话 {0}	from session {0}
 vscreen_ask_holding	agent	，框里有 	, holding 
 vscreen_ask_no_element_list_yet_look	agent	（还没有元素列表：act 看一眼就能对上编号）	 (no element list yet: look with act to match numbers)
 vscreen_ask_on	agent	，在 #{0}「{1}」上	, on #{0} "{1}"
-vscreen_ask_point_area_are_answered_on	agent	--point / --area 要在副屏的画面上回答，现在没有副屏：先 launch，或改用 --choose / --text	--point / --area are answered on the screen's picture and there is no screen: launch first, or use --choose / --text
+vscreen_ask_point_area_are_answered_on	agent	--point / --area / --field 要在副屏的画面上回答，现在没有副屏：先 launch，或改用 --choose / --text	--point / --area / --field are answered on the screen's picture and there is no screen: launch first, or use --choose / --text
 vscreen_ask_the_background_screen_was_closed	agent	副屏已经关闭（{0}），这个要在副屏上回答的问题结束了：{1}	The background screen was closed ({0}), so this question about it ended: {1}
 vscreen_ask_the_caller_went_away_the	agent	调用方断开了，问题已从手机上撤下	The caller went away; the question was taken off the phone
 vscreen_ask_the_question_is_on_the	agent	问题已显示在手机上，等用户回答	The question is on the phone; waiting for the user
@@ -2125,7 +2228,7 @@ vscreen_ask_the_user_chose_not_to	agent	用户选择不回答：{0}	The user cho
 vscreen_ask_the_user_did_not_answer	agent	用户没有照问的方式回答，说：「{0}」	The user did not answer as asked and said: "{0}"
 vscreen_ask_the_user_scrolled_the_screen	agent	。用户先滑动了画面才标出来，坐标对的是现在的画面，不是你提问时那一屏	. The user scrolled the screen before marking it: the point is on the screen now, not the one you asked about
 vscreen_ask_the_user_tapped	agent	用户点了 ({0}, {1})	The user tapped ({0}, {1})
-vscreen_ask_use_only_one_of_point	agent	--point / --area / --choose / --text 只能选一个	use only one of --point / --area / --choose / --text
+vscreen_ask_use_only_one_of_point	agent	--point / --area / --field / --choose / --text 只能选一个	use only one of --point / --area / --field / --choose / --text
 vscreen_awake_attempted_to_wake_the_main	agent	已尝试点亮主屏，但 {0} 秒内副屏输入仍未恢复可交互	Attempted to wake the main screen, but virtual display input did not become interactive within {0} s
 vscreen_awake_failed_to_acquire_wake_lock	agent	未能获取亮屏锁点亮主屏	Failed to acquire wake lock to light the main screen
 vscreen_awake_keep_screen_on_is_active	agent	；已开启任务中保持亮屏（{0}）	; keep-screen-on is active ({0})

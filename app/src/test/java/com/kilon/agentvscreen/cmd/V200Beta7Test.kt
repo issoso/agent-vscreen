@@ -656,7 +656,10 @@ class V200Beta7Test {
         )
         assertFalse(pairReq.allowHold)
         // 2.0.0-beta9 (changed on purpose): pairing offers levels (no 全权 over public), default 省心 instead of 只看 (P10).
-        assertEquals(com.kilon.agentvscreen.api.Tokens.PUBLIC_LEVELS, pairReq.selectableScopes)
+        val pairingOptions = pairReq.selectableScopes
+        assertEquals(com.kilon.agentvscreen.api.Tokens.PUBLIC_LEVELS, pairingOptions.dropLast(1))
+        assertEquals(com.kilon.agentvscreen.api.Tokens.PRIVATE_QUERIES, pairingOptions.last())
+        assertFalse(com.kilon.agentvscreen.api.Tokens.FREE_SYSTEM in pairingOptions)
         assertFalse(StrongConfirm.approve(ctx, pairReq.id, StrongConfirm.BY_HOLD, "operate"))
         assertNull(grantedScope)
         assertTrue(StrongConfirm.approve(ctx, pairReq.id, StrongConfirm.BY_BIOMETRIC, "system"))

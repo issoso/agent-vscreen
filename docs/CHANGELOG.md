@@ -2,6 +2,15 @@
 
 Full release history follows newest first. See also [GitHub Releases](https://github.com/kilolonion/agent-vscreen/releases) and [中文版本记录](CHANGELOG.zh-CN.md).
 
+## 2.1.0-beta1 (versionCode 110)
+
+First 2.1.0 beta. It combines the work tried in three unpublished alphas (codes 96–98) and the fixes from their review.
+
+- **Select and read a result again.** `ask --field` lets the user select a value, its row label and a page marker on a still picture of the background screen; nothing is sent until they confirm. `look --field <id>` reads it again in the same session and background screen for 10 minutes. Missing or duplicate matches stop the read instead of guessing.
+- **Save a routine as a query.** After taking over the background screen, record up to four text-button taps, pick each page's title and the final result, and save it as a query. Refresh it by hand from the full-screen page; it never runs in the background or on a schedule and is never sent to an agent. A changed page stops the run at that step, which can be repaired on its own; earlier revisions stay available.
+- **Private queries only pairing.** A public MCP client can be paired with no screen viewing and no other actions. The user exposes one numeric query (fingerprint required), sees each request in the home page's waiting list and as a notification, and approves each run and each share on the phone. See [private queries](PRIVATE-QUERIES.md).
+- **Update order.** The beta channel offers only beta and rc builds. Within one version, alpha < beta < rc < stable, so 2.0.x installs see 2.1.0-beta1 as newer.
+
 ## 2.0.4 (versionCode 95)
 
 Stable release covering 2.0.4-beta1 to beta8 (code 87–94), plus:

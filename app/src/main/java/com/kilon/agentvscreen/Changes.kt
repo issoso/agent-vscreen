@@ -38,6 +38,28 @@ object Changes {
     /** Releases ordered newest first. Add a new [Release] entry whenever versionCode bumps. */
     val releases: List<Release> = listOf(
         Release(
+            versionCode = 110,
+            versionName = "2.1.0-beta1",
+            items = listOf(
+                Item(Kind.NEW, Audience.BOTH, "圈选并重读一项结果",
+                    "ask --field 让你在副屏的定格画面上圈一个值、同行标签和页面标识，确认后才发给 agent。同一会话、同一块副屏 10 分钟内可用 look --field <编号> 重读；找不到或有重名时会停下，不会猜。",
+                    "Select and read one result again",
+                    "ask --field lets you select a value, its row label and a page marker on a still picture of the background screen; it is sent only after you confirm. In the same session and background screen, look --field <id> reads it again for 10 minutes. A missing or duplicate match stops the read instead of guessing."),
+                Item(Kind.NEW, Audience.USER, "把示教另存为本机查询",
+                    "接管副屏后示教最多四次文字按钮点按，在保存页选好每页的标题和最后的结果，另存为查询。之后在副屏全屏页手动刷新；不发给 agent，也不在后台或按预约运行。页面变了只修那一步，旧版本可以切回。",
+                    "Save a routine as a query",
+                    "After taking over the background screen, record a routine of up to four text-button taps, pick each page's title and the final result on the save page, and save it as a query. Refresh it by hand from the full-screen page; it is never sent to an agent or run in the background or on a schedule. When a page changes, repair just that step; earlier revisions stay available."),
+                Item(Kind.NEW, Audience.BOTH, "仅私人查询配对",
+                    "公网 MCP 可以单独配对为「仅私人查询」：不能看屏，也不能做其他操作。你用指纹开放一项数值查询；请求会出现在首页「等你处理」和通知里，每次运行、每次分享都在手机上决定。",
+                    "Private queries only pairing",
+                    "A public MCP client can be paired for private queries only: no screen viewing and no other actions. You expose one numeric query with your fingerprint; requests show in the home page's waiting list and as a notification, and you decide each run and each share on the phone."),
+                Item(Kind.IMPROVED, Audience.BOTH, "测试版通道不再推送 alpha",
+                    "测试版通道只提示 beta 和 rc；同一版本按 alpha、beta、rc、正式版排序，旧的 2.0.x 也能正确看到 2.1.0-beta1。",
+                    "The beta channel no longer offers alphas",
+                    "The beta channel only offers beta and rc builds. Within one version, alpha, beta, rc and stable sort in that order, and 2.0.x installs see 2.1.0-beta1 as newer."),
+            ),
+        ),
+        Release(
             versionCode = 95,
             versionName = "2.0.4",
             items = listOf(

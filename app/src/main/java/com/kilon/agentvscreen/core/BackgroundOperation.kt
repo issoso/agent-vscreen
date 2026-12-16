@@ -830,6 +830,62 @@ object BackgroundOperation {
             .onFailure { AppLogger.warning(TAG, "fence on ${d.displayId}: ${it.message}") }
     }
 
+    /**
+     * Temporarily hand only the reserved on-device manual screen to a foreground local query.
+     * Remote dispatch has no path here. Use the normal control epoch and service input fence, not
+     * asUser: Stop, taking over, closing or replacing the screen invalidates every later input.
+     */
+    internal fun <T> withManualQuery(generation: Long, reviewedEpoch: Long, block: (Long) -> T): T {
+        check(com.kilon.agentvscreen.cmd.Call.current() == null && !Control.isUser())
+        val admitted = java.util.concurrent.CompletableFuture<Boolean>()
+        val (id, plan) = synchronized(controlLock) {
+            val s = _state.value
+            if (!manualQueryReady(s, generation, reviewedEpoch, held = true) || UserTouch.active || s.operating ||
+                ManualScreen.SESSION !in _activeTurns.value || com.kilon.agentvscreen.cmd.Teach.recording)
+                throw ActionError("CONTROL_CHANGED", tr(S.local_query_own_screen))
+            val id = checkNotNull(s.displayId)
+            val plan = Control.bump()
+            _state.update {
+                if (it.ownerSessionId == ManualScreen.SESSION && it.displayId == id && it.generation == generation)
+                    it.copy(takeoverSessionId = null) else it
+            }
+            if (manualQueryReady(_state.value, generation, plan, held = false))
+                Control.fence(id, plan, true) { admitted.complete(it) }
+            else admitted.complete(false)
+            id to plan
+        }
+        try {
+            // Order behind the previous human finger-up and behind the fence update.
+            val ready = try { admitted.get(2, java.util.concurrent.TimeUnit.SECONDS) }
+            catch (_: java.util.concurrent.TimeoutException) { false }
+            if (!ready) {
+                throw ActionError("BUSY", tr(S.local_query_own_screen))
+            }
+            return Control.withPlan(plan) {
+                if (!manualQueryReady(_state.value, generation, plan, held = false))
+                    throw ActionError("CONTROL_CHANGED", tr(S.local_query_own_screen))
+                block(plan)
+            }
+        } finally {
+            synchronized(controlLock) {
+                // Do not undo a Stop, hand-back, or a new human takeover that happened meanwhile.
+                if (manualQueryReady(_state.value, generation, plan, held = false) && ManualScreen.SESSION in _activeTurns.value) {
+                    _state.update {
+                        if (it.ownerSessionId == ManualScreen.SESSION && it.displayId == id && it.generation == generation)
+                            it.copy(takeoverSessionId = ManualScreen.SESSION) else it
+                    }
+                    val returned = Control.bump()
+                    Control.fence(id, returned, false)
+                }
+            }
+        }
+    }
+
+    internal fun manualQueryReady(s: State, generation: Long, epoch: Long, held: Boolean): Boolean =
+        s.enabled && s.connection == Connection.READY && s.ownerSessionId == ManualScreen.SESSION &&
+            s.displayId?.let { it > 0 } == true && s.generation == generation && !s.userStopped && !s.powerSaving &&
+            !s.idle && s.takeoverSessionId == (if (held) ManualScreen.SESSION else null) && Control.epoch == epoch
+
     fun beginTakeover(sessionId: String): Boolean {
         val s = _state.value
         if (s.displayId == null || s.ownerSessionId != sessionId) return false
@@ -1276,6 +1332,7 @@ object BackgroundOperation {
         describe: String,
         freshPage: Boolean = false,
         allowParked: Boolean = freshPage,
+        recordAction: Boolean = true,
         block: (VScreenDisplay) -> T,
     ): T {
         val sid = sessionId ?: throw ActionError("NO_SESSION", tr(S.vscreen_act_no_session_header_x_vscreen))
@@ -1331,11 +1388,11 @@ object BackgroundOperation {
             }
             // A read, or an action that starts a new page (launch), leaves nothing stale to re-read.
             if (isRead || freshPage) { task.rereadRequired = false; task.rereadReason = null }
-            logAction(LogEntry(System.currentTimeMillis(), sid, d.generation, describe, true, null, null, null,
+            if (recordAction) logAction(LogEntry(System.currentTimeMillis(), sid, d.generation, describe, true, null, null, null,
                 SystemClock.elapsedRealtime() - tStart, isRead), d.displayId, startedMs)
             return result
         } catch (e: ActionError) {
-            logAction(LogEntry(System.currentTimeMillis(), sid, d.generation, describe, false, e.code, null, e.message?.take(200),
+            if (recordAction) logAction(LogEntry(System.currentTimeMillis(), sid, d.generation, describe, false, e.code, null, e.message?.take(200),
                 SystemClock.elapsedRealtime() - tStart, isRead), d.displayId, startedMs)
             throw e
         } finally {

@@ -93,7 +93,7 @@ class AskActivity : PageActivity() {
         val id = intent.getIntExtra("id", -1)
         val ask = UserAsk.byId(id)
         setContent { AvsTheme { Surface(Modifier.fillMaxSize(), color = Color.Transparent) {
-            Box(Modifier.fillMaxSize().backdrop()) { if (ask == null || !ask.live) Gone() else Answer(ask) }
+            Box(Modifier.fillMaxSize().backdrop()) { if (ask == null || !ask.live || ask.kind == UserAsk.Kind.FIELD) Gone() else Answer(ask) }
         } } }
     }
 

@@ -7,6 +7,7 @@ internal class DeferredCaller(r: ApiServer.Req) {
     private val id = requireNotNull(r.auth).token.id
     private val keyDigest = Tokens.sha256(requireNotNull(r.auth).token.key)
     private val scopeCeiling = requireNotNull(r.auth).token.scopes
+    private val privateQueriesOnly = requireNotNull(r.auth).token.privateQueriesOnly
     private val signed = r.auth?.signed == true
     private val public = r.viaPublic
     private val client = r.publicClientId
@@ -21,7 +22,7 @@ internal class DeferredCaller(r: ApiServer.Req) {
 
     fun liveToken(): Tokens.Token? {
         val t = Tokens.byId(id) ?: return null
-        if (public != t.publicOnly || !scopeCeiling.containsAll(t.scopes) || keyDigest != Tokens.sha256(t.key)) return null
+        if (public != t.publicOnly || privateQueriesOnly != t.privateQueriesOnly || !scopeCeiling.containsAll(t.scopes) || keyDigest != Tokens.sha256(t.key)) return null
         if (tailnetDigest != null && tailnetDigest != Tokens.sha256(Tailnet.secret)) return null
         if (public && (accessDigest == null || !PublicOAuth.permitsDeferred(accessDigest, t, client, grant, scope))) return null
         return t

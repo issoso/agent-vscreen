@@ -68,6 +68,7 @@ internal object Mcp {
     }
 
     fun handle(server: ApiServer, r: ApiServer.Req): ApiServer.Resp {
+        if (r.auth?.token?.privateQueriesOnly == true) return PrivateQueryMcp.handle(server, r)
         val body = r.bodyText.trim()
         if (body.startsWith("[")) {
             val arr = runCatching { JSONArray(body) }.getOrElse { return ApiServer.Resp.json(error(null, -32700, "parse error"), 400) }

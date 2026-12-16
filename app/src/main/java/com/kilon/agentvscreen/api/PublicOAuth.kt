@@ -357,24 +357,29 @@ object PublicOAuth {
                             }
                         }
                     }
-                    root.optJSONArray("grants")?.let { arr ->
-                        for (i in 0 until arr.length()) {
-                            arr.optJSONObject(i)?.let { GrantRecord.fromJson(it) }?.let { g ->
-                                grants[g.grantId] = g
+                    // Older binaries only read the legacy keys. A downgrade cannot reinterpret a
+                    // private-tools credential as a general screen-reading credential.
+                    for (isPrivate in listOf(false, true)) {
+                        val suffix = if (isPrivate) "_private_queries" else ""
+                        root.optJSONArray("grants" + suffix)?.let { arr ->
+                            for (i in 0 until arr.length()) {
+                                arr.optJSONObject(i)?.let { GrantRecord.fromJson(it) }?.let { g ->
+                                    if (Tokens.isPrivateQueryId(g.tokenId) == isPrivate) grants[g.grantId] = g
+                                }
                             }
                         }
-                    }
-                    root.optJSONObject("access_tokens")?.let { obj ->
-                        for (k in obj.keys()) {
-                            obj.optJSONObject(k)?.let { AccessTokenRecord.fromJson(it) }?.let { rec ->
-                                accessTokens[k] = rec
+                        root.optJSONObject("access_tokens" + suffix)?.let { obj ->
+                            for (k in obj.keys()) {
+                                obj.optJSONObject(k)?.let { AccessTokenRecord.fromJson(it) }?.let { rec ->
+                                    if (Tokens.isPrivateQueryId(rec.tokenId) == isPrivate) accessTokens[k] = rec
+                                }
                             }
                         }
-                    }
-                    root.optJSONObject("refresh_tokens")?.let { obj ->
-                        for (k in obj.keys()) {
-                            obj.optJSONObject(k)?.let { RefreshTokenRecord.fromJson(it) }?.let { rec ->
-                                refreshTokens[k] = rec
+                        root.optJSONObject("refresh_tokens" + suffix)?.let { obj ->
+                            for (k in obj.keys()) {
+                                obj.optJSONObject(k)?.let { RefreshTokenRecord.fromJson(it) }?.let { rec ->
+                                    if (Tokens.isPrivateQueryId(rec.tokenId) == isPrivate) refreshTokens[k] = rec
+                                }
                             }
                         }
                     }
@@ -382,7 +387,7 @@ object PublicOAuth {
                     val knownGrantTokens = grants.values.mapTo(HashSet()) { it.tokenId }
                     clients.values.forEach { c ->
                         val tid = c.tokenId
-                        if (tid != null && tid !in knownGrantTokens) {
+                        if (tid != null && !Tokens.isPrivateQueryId(tid) && tid !in knownGrantTokens) {
                             val gid = "grant_$tid"
                             val sc = c.requestedScope?.let { if ("operate" in it) "operate" else "look" } ?: "look"
                             grants[gid] = GrantRecord(gid, c.clientId, tid, sc, c.createdAt)
@@ -408,15 +413,18 @@ object PublicOAuth {
             val cArr = JSONArray()
             clients.values.forEach { cArr.put(it.json()) }
             root.put("clients", cArr)
-            val gArr = JSONArray()
-            grants.values.forEach { gArr.put(it.json()) }
-            root.put("grants", gArr)
-            val aObj = JSONObject()
-            accessTokens.forEach { (h, r) -> aObj.put(h, r.json()) }
-            root.put("access_tokens", aObj)
-            val rObj = JSONObject()
-            refreshTokens.forEach { (h, r) -> rObj.put(h, r.json()) }
-            root.put("refresh_tokens", rObj)
+            for (isPrivate in listOf(false, true)) {
+                val suffix = if (isPrivate) "_private_queries" else ""
+                val gArr = JSONArray()
+                grants.values.filter { Tokens.isPrivateQueryId(it.tokenId) == isPrivate }.forEach { gArr.put(it.json()) }
+                root.put("grants" + suffix, gArr)
+                val aObj = JSONObject()
+                accessTokens.filterValues { Tokens.isPrivateQueryId(it.tokenId) == isPrivate }.forEach { (h, r) -> aObj.put(h, r.json()) }
+                root.put("access_tokens" + suffix, aObj)
+                val rObj = JSONObject()
+                refreshTokens.filterValues { Tokens.isPrivateQueryId(it.tokenId) == isPrivate }.forEach { (h, r) -> rObj.put(h, r.json()) }
+                root.put("refresh_tokens" + suffix, rObj)
+            }
             val af = AtomicFile(f)
             val os = af.startWrite()
             try {
@@ -1296,6 +1304,7 @@ object PublicOAuth {
     private fun onPairingApproved(pairing: Pairing, rawLevel: String, by: String) {
         val now = nowMs()
         // 2.0.0-beta8 (feedback 2): the pairing card picks a level; the OAuth scope follows from it, capped by what the client asked.
+        val privateQueriesOnly = rawLevel == Tokens.PRIVATE_QUERIES
         val level = Tokens.levelOf(rawLevel)?.takeIf { "operate" in pairing.selectableScopes && it in Tokens.PUBLIC_LEVELS } ?: Tokens.LOOK
         val safeScope = Tokens.scopeOfLevel(level).let { if (it == "look") "look" else "operate" }
         var tokenId: String? = null
@@ -1312,7 +1321,7 @@ object PublicOAuth {
             // Always mint a dedicated public token & GrantRecord per approved pairing so two installations
             // sharing a CIMD client_id URL (or re-pairings) never share task ownership, permission level,
             // or revocation blast radius.
-            val created = Tokens.createPublic(client.clientName, safeScope)
+            val created = Tokens.createPublic(client.clientName, safeScope, privateQueriesOnly)
             Tokens.setLevel(created.id, level)
             val tok = Tokens.byId(created.id) ?: created
             val gid = "grant_" + randomHex(12)
@@ -1691,6 +1700,14 @@ object PublicOAuth {
             refreshGrace.entries.removeAll { it.value.newAccessHash == hash }
         }
         return AccessCheck.Valid(AccessAuth(tok, rec.clientId, effectiveScope(rec.scope, tok), rec.grantId))
+    }
+
+    /** A token is not enough: match the independent, live approved OAuth pairing. */
+    internal fun privatePeer(tokenId: String): PrivatePeer? {
+        if (Tokens.byId(tokenId)?.privateQueriesOnly != true) return null
+        return synchronized(lock) {
+            grants.values.singleOrNull { it.tokenId == tokenId }?.let { PrivatePeer(tokenId, it.grantId) }
+        }
     }
 
     /** Recheck the exact credential accepted at registration, without retaining a bearer or extending its lifetime. */

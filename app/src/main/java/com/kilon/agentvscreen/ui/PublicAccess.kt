@@ -159,7 +159,8 @@ fun PublicAccessPage() {
                 publicClients.forEach { t ->
                     ArrowPreference(
                         title = t.name,
-                        summary = if (t.scope == "operate") tr(S.public_access_look_operate) else tr(S.public_access_look_only),
+                        summary = if (t.privateQueriesOnly) tr(S.private_pairing_level) else if (t.scope == "operate")
+                            tr(S.public_access_look_operate) else tr(S.public_access_look_only),
                         onClick = { nav.go(Route.Agent(t.id)) },
                     )
                 }

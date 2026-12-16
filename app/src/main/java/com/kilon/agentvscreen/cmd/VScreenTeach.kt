@@ -114,7 +114,8 @@ internal sealed interface Lesson {
 internal object Teach {
     const val MAX = Steps.MAX_STEPS
 
-    class Rec(val session: String, val displayId: Int, val purpose: String?, val askId: Int?, val name: String?) {
+    class Rec(val session: String, val displayId: Int, val purpose: String?, val askId: Int?, val name: String?,
+              val localGeneration: Long? = null) {
         val events = ArrayList<TeachEv>()
         val at = System.currentTimeMillis()
         /** 1.4.0-beta4: the page the lesson starts from (read when 开始示范 is tapped); `use` checks it first. */
@@ -135,7 +136,8 @@ internal object Teach {
                  /** 1.4.0-beta4: the starting page, as stored with the segment ([startJson]). */
                  val start: org.json.JSONObject? = null,
                  /** 1.4.0-beta10: the agent question it answers (key, token, session), for [deliver]. */
-                 val ask: UserAsk.Ask? = null)
+                 val ask: UserAsk.Ask? = null,
+                 val query: QueryLesson? = null)
 
     @Volatile private var rec: Rec? = null
     private val _lesson = MutableStateFlow<Lesson>(Lesson.None)
@@ -170,7 +172,8 @@ internal object Teach {
     fun recordingFor(session: String) = rec?.session == session
 
     fun start(session: String, purpose0: String?, askId0: Int?, name0: String? = null): Boolean {
-        val id = BackgroundOperation.state.value.displayId ?: return false
+        val state = BackgroundOperation.state.value
+        val id = state.displayId ?: return false
         // 1.4.0-beta8 (test beta6 P0-2: the agent kept getting ASK_PENDING after the user showed it and tapped Done):
         // a recording started without a request (the page's own record button, used because the request card was in
         // the way) still answers the agent's open teach request for this screen. A lesson exists to answer the
@@ -179,7 +182,11 @@ internal object Teach {
         val askId = askId0 ?: bound?.id
         val purpose = purpose0 ?: bound?.title
         val name = name0 ?: bound?.options?.firstOrNull()
-        val r = Rec(session, id, purpose, askId, name)
+        val local = state.generation.takeIf {
+            askId == null && state.ownerSessionId == session && state.takeoverSessionId == session &&
+                com.kilon.agentvscreen.core.ManualScreen.isManual(session)
+        }
+        val r = Rec(session, id, purpose, askId, name, local)
         r.startRead = reader.submit { r.start = read(id) }
         synchronized(this) { rec = r; current = null; recState(r) }
         sync(); Draft.clear()
@@ -462,7 +469,11 @@ internal object Teach {
             val size = runCatching { BackgroundOperation.previewDisplayFor(r.session)?.let { it.width to it.height } }.getOrNull()
             // A request that ended meanwhile is not answered: the lesson is saved as the user's own.
             val askId = r.askId?.takeIf { r.askEnded == null }
-            val res = Result(r.session, r.purpose, askId, r.name, app, translate(evs, end, size), endPic, startJson(r.start), r.ask?.takeIf { askId != null })
+            val lines = translate(evs, end, size)
+            val query = r.localGeneration?.takeIf { g -> byDone && !screenGone && r.askId == null &&
+                BackgroundOperation.previewDisplayFor(r.session)?.let { it.generation == g && it.displayId == r.displayId } == true
+            }?.let { g -> app?.let { queryLesson(g, it, end, lines) } }
+            val res = Result(r.session, r.purpose, askId, r.name, app, lines, endPic, startJson(r.start), r.ask?.takeIf { askId != null }, query)
             val gone = screenGone || BackgroundOperation.state.value.displayId == null
             if (_lesson.value is Lesson.Ending) _lesson.value = Lesson.Review(res, gone)
             sync()
@@ -951,6 +962,47 @@ internal fun VScreenOffloadHandler.teachCmd(sid: String?, args: OffloadArgs): Na
     data.put("message", heardLine + (if (repeat) tr(S.vscreen_teach_this_teach_already_has_its) else "") + trPair("用户演示完并存成了段「$seg」（${r.optString("app")}）。照做：act \"$use\"" + (if (n > 0) "（按顺序填 $n 个参数，是用户当时输入的字的位置）" else "") + "。步骤：${r.optString("steps")}" + (pic?.let { "。示教关键步骤缩略图（数字是步骤序号，红圈是点的位置）：$it" } ?: ""),
         "The user showed it and saved it as segment \"$seg\" (${r.optString("app")}). Run it: act \"$use\"" + (if (n > 0) " (fill $n values in order: where the user typed)" else "") + ". Steps: ${r.optString("steps")}" + (pic?.let { ". Thumbnails of the key steps (numbers are step numbers, red rings are taps): $it" } ?: "")) + "\n" + next)
     return ok(args, data)
+}
+
+
+// Candidate literals from a personal, still-live demonstration. The user's review chooses
+// one actual page marker per input step. We never turn a coordinate, ranked text selector,
+// typing, choice toggle, a long press, or a dropped checkpoint into a runnable query.
+internal data class QueryStepDraft(val activity: String, val target: String, val markers: List<String>)
+internal data class QueryLesson(val generation: Long, val activity: String, val taps: List<QueryStepDraft>) {
+    fun reviewed(markers: List<String>): List<QueryTap> {
+        require(markers.size == taps.size)
+        return taps.mapIndexed { i, draft ->
+            require(markers[i] in draft.markers)
+            QueryTap(draft.activity, markers[i], draft.target)
+        }
+    }
+}
+
+internal fun queryLesson(generation: Long, pkg: String, terminal: TeachSnap?, lines: List<TeachLine>): QueryLesson? {
+    val end = terminal?.act?.takeIf { LocalQueries.activity(pkg, it) && terminal.pkg == pkg } ?: return null
+    if (lines.size > LocalQueries.MAX_TAPS) return null
+    val taps = lines.map { line ->
+        val snap = line.snap ?: return null
+        val act = snap.act?.takeIf { snap.pkg == pkg && LocalQueries.activity(pkg, it) } ?: return null
+        val point = line.at ?: return null
+        val word = line.words?.let { ScreenText.clean(it, maxLen = 0).trim() } ?: return null
+        if (line.kind != "tap" || line.check != null || line.secret || !LocalQueries.text(word) ||
+            snap.els.any { it.editable || it.password || it.search }) return null
+        val unique = snap.els.filter { !it.placeholder && !it.box.isEmpty && it.fromA11y }
+            .groupBy { ScreenText.clean(it.text, maxLen = 0).trim() }.mapValues { (_, els) -> els.singleOrNull() }
+        val hit = unique[word]?.takeIf { it.clickable && !it.iconButton && it.checked == null &&
+            it.box.contains(point.first, point.second) } ?: return null
+        // The user sees the offered anchors before one is kept. Coordinates and all rejected
+        // candidates are never saved in the local query record.
+        val markers = unique.entries.asSequence().mapNotNull { (text, cell) ->
+            cell?.takeIf { it.plain && text != word && LocalQueries.text(text) &&
+                FieldValue.parse(text).number == null && !android.graphics.Rect.intersects(it.box, hit.box) }?.let { text }
+        }.take(20).toList()
+        if (markers.isEmpty()) return null
+        QueryStepDraft(act, word, markers)
+    }
+    return QueryLesson(generation, end, taps)
 }
 
 /**

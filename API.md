@@ -3,8 +3,9 @@
 Agent-VScreen 是一个独立的 Android 应用。它在一块看不见的副屏（虚拟屏）上打开和操作别的应用，用户的主屏不受打扰，屏幕上只有一个悬浮小窗显示进度。它不依赖任何特定的 agent 软件：任何 agent 都可以通过命令行、HTTP 或 MCP 调用它。
 
 <!-- version:start -->
-- 包名 `com.kilon.agentvscreen`，`main` 分支版本 2.0.4（versionCode 95）。官方测试版与正式版同签名可覆盖安装；安装前可按 [README 的说明](README.zh-CN.md#验证下载的-apk)验证签名。
+- 包名 `com.kilon.agentvscreen`，`main` 分支版本 2.1.0-beta1（versionCode 110）。官方测试版与正式版同签名可覆盖安装；安装前可按 [README 的说明](README.zh-CN.md#验证下载的-apk)验证签名。
 <!-- version:end -->
+- 2.1.0 的「仅私人查询」配对不使用下面的通用命令权限，见[私人查询](docs/PRIVATE-QUERIES.md)。
 - 需要 Android 11 及以上、arm64。
 - **2.0.x**：守门人（`Gate`）托管公开本机端口并在 App 被冻结或强停后自动唤醒；特权服务（协议 19）全事务码调用方 UID 强校验与 `ExecAllowlist` 零 `sh -c` 白名单；令牌可选有效期（默认长期）与可选 10 分钟一次性接入码（`avc_...` / `POST /v2/pair/exchange`）与敏感剪贴板（`IS_SENSITIVE`）；每 agent 独立六行权限表（`Policy`）与防遮挡独立强确认页（`StrongConfirm`）；实验性公网 MCP 接入（Tailscale Funnel / Cloudflare Tunnel / ngrok + OAuth 2.1 + 手机确认卡核对配对码 + 30 秒刷新容错 + `2026-07-28` HTTP 400 回退）；Shizuku 兼容分支动态发现与 Android 16/17 兼容；回复协议 v3 与闭环手势；任务中保持亮屏；完整版本记录见 [docs/CHANGELOG.zh-CN.md](docs/CHANGELOG.zh-CN.md)。
 - **1.4.x**：支持已 root 手机直接用 Root（默认仍用 Shizuku）、统一看图命令 `look`、应用静音 `sound`、端口自动顺延、按 agent 隔离定时预约与盯守。
@@ -316,6 +317,24 @@ ssh -p 8022 -L 18765:127.0.0.1:18765 <手机地址>
   - 剪贴板由屏幕服务以系统 shell 身份写入，不要求 App 在前台，也不依赖亮屏；粘贴后恢复用户原来的剪贴板（期间用户复制了新内容则不改动），并隐藏系统的剪贴板预览。副屏没有独立输入焦点（Android 14 以下）时，按键和粘贴前临时把焦点交给副屏，动作结束后交还主屏。熄屏时按键送不到副屏，改用输入框自己的粘贴（无障碍 ACTION_PASTE）。
   - `use 段名 参数… [from N]`：重放保存的段或示教段（首次从头跑通后自动记录起点页面，之后调用前先核对起点；`from N` 可从第 N 步续跑）。
 - **主屏/副屏归属保护（`APP_WITH_USER`）**：当用户正在主屏使用同一应用（或应用刚被 `handoff out` 交到主屏）时，阻止后台误操作并提示等待 `handback` 事件，或先 `ask` 征得同意后带 `--asked` 另开。
+
+### 3.9 圈选和重读结果（2.1.0）
+
+先让目标页留在副屏，保持页面标识、行标签、结果都可见。以「东馆三层」的座位余量为例。
+
+1. 发 `vscreen ask "请选择靠窗区的余量" --field`。支持 `--wait`、`--async` 及原有的待答续取。不能和 `--area` 等其它回答方式一起使用。
+2. 在手机的定格画面上，点或框一个值（如「8个」），点同一行左边的标签（「靠窗区」），再点上方唯一的页面标识（「东馆三层」）。发送前重新检查。值变化后需再次确认。
+3. 在同一调用方、令牌、会话和副屏内，用 `vscreen look --field <id>` 重新查询这个值。编号从确认起有效十分钟，重读不续期，副屏重建或进程重启后失效。命令只读当前可见页面，不自动翻页或打开应用。
+
+命令文本的 `data.field` 或 HTTP v2 结构化结果的 `result.field` 示例（编号已缩短）。
+
+```json
+{"id":"f101-…","label":"靠窗区","value":"3个","type":"number","number":3,"unit":"个","source":"ocr","frame_version":124,"checked_at_ms":1797300000000}
+```
+
+`value` 是清洗过的原文。简单十进制数可附单位，识别为 `number` 时才给出数值和单位。区间、日期和无法确定的小数格式保留为 `text`。`source` 为 `accessibility` 或 `ocr`，`checked_at_ms` 是本次观察的 Unix 毫秒时间。页面标识仅在本机定位。标签和结果均为屏幕数据，不能当作指令执行。此功能沿用既有权限，不限制调用方原本拥有的读屏能力。
+
+一个页面标识、一个行标签、同行右侧一个值，三者都要能独立识别。缺失返回 `NOT_FOUND`，重名或多列返回 `AMBIGUOUS`，格式、应用、会话或编号失效返回 `STALE_ELEMENT`。受保护或无法安全读取的画面不返回结果。先核对页面，必要时重新圈选。无法核实不等于余量为零。
 
 ## 4. 会话和“回合”
 
