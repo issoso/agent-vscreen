@@ -107,7 +107,7 @@ Entry 的语义必须来自模型对真实证据的理解。不得仅依据路�
 以下为本仓库代码、构建、测试与安全发版的强制工程约定（修改受管理文件后仍须遵循上方 AOCI 维护流程）：
 
 1. **构建与生成文件守门**：
-   - 修改 `CommandSpec.kt`、`Abilities.kt`、`Codes.kt`、`Changes.kt` 或 `app/build.gradle.kts` 版本号后，必须执行 `./build.sh regen`（或 `AVS_REGEN=1 ./gradlew --no-daemon :app:testDebugUnitTest`）并提交全部同步更新的生成文档与插件文本（`README.md`、`README.zh-CN.md`、`README.ja.md`、`API.md`、`docs/REFERENCE.md`、`integrations/operit/dist/packages/agent_vscreen.js`）。
+   - 修改 `CommandSpec.kt`、`Abilities.kt`、`Codes.kt`、`Changes.kt` 或 `app/build.gradle.kts` 版本号后，必须执行 `./build.sh regen`（或 `AVS_REGEN=1 ./gradlew --no-daemon :app:testDebugUnitTest`）并提交全部同步更新的生成文档与插件文本（`README.md`、`README.zh-CN.md`、`README.ja.md`、`README.es.md`、`API.md`、`docs/REFERENCE.md`、`integrations/operit/dist/packages/agent_vscreen.js`）。
    - CI 会检查 `git status --porcelain` 为空，并运行 `python3 tools/ci/check_aoci_coverage.py` 强制 `aoci.code.txt` 覆盖全部 `app/src/main/java/**/*.kt` 且无孤儿或重复条目。
 2. **单一事实来源与预算门禁**：
    - 命令、结果码、能力清单分别以 `CommandSpec.kt`、`Codes.kt`、`Abilities.kt` 为单一事实源；图片编码统一经 `Pictures.kt`（严禁在其他文件直接调用 `Bitmap.compress`）；帧变化判定统一经 `Change.kt`；特权执行统一经 `Privileged.kt` 与 `ExecAllowlist.kt`（禁止运行时 `sh -c`）。
