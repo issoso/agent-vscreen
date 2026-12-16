@@ -14,6 +14,8 @@
 
 [中文](README.zh-CN.md) · [English](README.md) · 日本語 · [Español](README.es.md)
 
+<sub>ほかの言語が必要ですか？[Issue を立てて](https://github.com/kilolonion/agent-vscreen/issues/new?title=Translation%20request%3A%20)教えてください。今後のリリースで追加できます。</sub>
+
 Agent-VScreen は見えない仮想ディスプレイ上でほかのアプリを開いて操作するため、メイン画面はそのまま使い続けられます。画面に表示されるのは小さなフローティングウィンドウだけで、AI が何をしているかを確認でき、いつでも操作を引き継いだり止めたりできます。特定のモデルやクライアントに依存せず、コマンドライン `vscreen`、MCP、HTTP に対応しています。
 
 <!-- version:start -->

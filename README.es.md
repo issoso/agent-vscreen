@@ -14,6 +14,8 @@
 
 [中文](README.zh-CN.md) · [English](README.md) · [日本語](README.ja.md) · Español
 
+<sub>¿Necesitas otro idioma? [Abre un issue](https://github.com/kilolonion/agent-vscreen/issues/new?title=Translation%20request%3A%20) y podemos añadirlo en una versión futura.</sub>
+
 Agent-VScreen abre y controla otras apps en una pantalla en segundo plano invisible, sin ocupar tu pantalla principal. Una pequeña ventana flotante muestra lo que hace la IA y te permite tomar el control o detenerla en cualquier momento. Independiente del modelo: funciona con la CLI `vscreen`, MCP o HTTP simple.
 
 <!-- version:start -->

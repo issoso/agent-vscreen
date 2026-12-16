@@ -14,6 +14,8 @@
 
 中文 · [English](README.md) · [日本語](README.ja.md) · [Español](README.es.md)
 
+<sub>需要其他语言？[开个 issue](https://github.com/kilolonion/agent-vscreen/issues/new?title=Translation%20request%3A%20) 告诉我们，会在后续版本加上。</sub>
+
 Agent-VScreen 在一块看不见的虚拟屏上打开和操作别的应用，你的主屏照常用，不会被打断；屏幕上只有一个悬浮小窗，让你看到 AI 在做什么，随时可以接管或叫停。不绑定任何模型或客户端，支持命令行 `vscreen`、MCP 与 HTTP。
 
 <!-- version:start -->

@@ -14,6 +14,8 @@
 
 [中文](README.zh-CN.md) · English · [日本語](README.ja.md) · [Español](README.es.md)
 
+<sub>Need another language? [Open an issue](https://github.com/kilolonion/agent-vscreen/issues/new?title=Translation%20request%3A%20) and we can add it in a future release.</sub>
+
 Agent-VScreen opens and drives other apps on an invisible virtual display so your main screen stays untouched. A small floating window shows what the AI is doing and lets you take over or stop it at any moment. Model-agnostic and works over the `vscreen` CLI, MCP, or plain HTTP.
 
 <!-- version:start -->
