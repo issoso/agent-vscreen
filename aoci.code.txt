@@ -7,6 +7,7 @@
 AGENTS.md[SG7S]: F:仓库工程规则及AOCI运行时治理：依据源码维护认知，生成表与文案单一事实源，规定预算、屏幕隔离、权限及测试发布门槛 | R:code:tools/ci/check_aoci_coverage.py,code:docs/RELEASE-PROCESS.md | A:- | S:AOCI管理区只由运行时维护；非治理区记录项目约定；本地构建走build.sh并由regen回写生成物
 API.md[SN7L]: F:对外说明CLI/HTTP/MCP的部署、鉴权、权限、无唤醒就绪与手机确认，并列出轻量运行历史、诊断与问题反馈入口 | R:code:docs/REFERENCE.md,code:app/src/main/java/com/kilon/agentvscreen/api/ApiServer.kt | A:- | S:版本和能力由测试同步；就绪只是安全可调用的准备事实，不代表读屏或动作成功；运行查询不附效果评级
 LICENSE[SZ1T]: F:MIT许可证文本 | R:- | A:- | S:-
+README.es.md[SU4S]: F:西班牙语项目入口，展示用途、Android平台前提、安装验签、Shizuku或Root配置及本机、远程与云端接入步骤，链接接口与用户文档 | R:code:README.md,code:API.md | A:- | S:截图与教学视频复用英文素材，界面用词对齐 strings.tsv 西语列
 README.ja.md[SU4S]: F:日文项目入口，展示用途、Android平台前提、安装验签、Shizuku或Root配置及本地和网络接入步骤，链接接口与用户文档 | R:code:README.md,code:API.md | A:- | S:-
 README.md[SU6S]: F:英文项目入口，呈现副屏控制定位、演示、兼容范围、快速设置、下载证书验证、接入选择和文档链接 | R:code:README.zh-CN.md,code:API.md | A:- | S:APK安装校验比较签名证书，而非文件哈希；版本链接不固定在尚未发布的tag
 README.zh-CN.md[SU6S]: F:中文项目入口，展示副屏接管、远程接入的适用场景及Shizuku或Root快速设置、安全获取APK和文档索引 | R:code:README.md,code:API.md | A:- | S:保留中文验签锚点供跨文档引用；版本块与构建版本而非新建tag手工同步

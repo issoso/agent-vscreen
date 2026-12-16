@@ -1,0 +1,114 @@
+<p align="center"><img src="docs/logo.svg" width="96" alt="Agent-VScreen"></p>
+
+# Agent-VScreen
+
+<p align="center">
+  <a href="https://github.com/kilolonion/agent-vscreen/releases/latest"><img src="https://img.shields.io/github/v/release/kilolonion/agent-vscreen" alt="última versión estable"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/kilolonion/agent-vscreen" alt="licencia"></a>
+  <img src="https://img.shields.io/badge/Android-11%2B-3DDC84?logo=android&logoColor=white" alt="Android 11+">
+  <img src="https://img.shields.io/badge/Shizuku%20or%20root-supported-blue" alt="Shizuku o root">
+  <img src="https://img.shields.io/badge/MCP-supported-8A2BE2" alt="MCP">
+</p>
+
+**Una pantalla en segundo plano en tu teléfono Android, para cualquier agente de IA: en el teléfono, en un ordenador o en la nube.**
+
+[中文](README.zh-CN.md) · [English](README.md) · [日本語](README.ja.md) · Español
+
+Agent-VScreen abre y controla otras apps en una pantalla en segundo plano invisible, sin ocupar tu pantalla principal. Una pequeña ventana flotante muestra lo que hace la IA y te permite tomar el control o detenerla en cualquier momento. Independiente del modelo: funciona con la CLI `vscreen`, MCP o HTTP simple.
+
+<!-- version:start -->
+- Versión en `main`: 2.1.0-beta1 (versionCode 110) · [Último APK estable](https://github.com/kilolonion/agent-vscreen/releases/latest) · [Todas las versiones / betas](https://github.com/kilolonion/agent-vscreen/releases)
+<!-- version:end -->
+- Requisitos: Android 11+ (arm64, se recomienda Android 14+) · Paquete `com.kilon.agentvscreen` · Privilegios: [Shizuku](https://shizuku.rikka.app/) / bifurcaciones compatibles o Root
+
+<p align="center"><img src="docs/demo.gif" width="760" alt="Mientras el usuario desplaza una página web en la pantalla principal, un agente abre el Reloj en la pantalla en segundo plano e inicia un temporizador de 10 minutos; la ventana flotante lo muestra en tiempo real"></p>
+<p align="center"><sub>Tú sigues leyendo en Chrome mientras el agente abre el Reloj en la pantalla en segundo plano e inicia un temporizador de 10 minutos (las esperas van aceleradas 6 veces).</sub></p>
+
+<p align="center"><img src="docs/app.en.png" width="760" alt="Pantallas Ahora, Conectar, Registros y Ajustes de Agent-VScreen"></p>
+
+<details>
+<summary>Más demostraciones, captura con varios agentes y vídeo de introducción de 2 minutos</summary>
+
+<p align="center"><a href="docs/promo/tutorial.en.mp4?raw=true"><img src="docs/tutorial.en.png" width="760" alt="Vídeo de introducción: conceder acceso, conectar tu agente, darle su primera tarea, tomar el control y revisar lo que hizo"></a></p>
+<p align="center"><sub>Vídeo de introducción de 2 minutos (interfaz y voz en inglés): <a href="docs/promo/tutorial.en.mp4?raw=true">Descargar MP4</a></sub></p>
+
+<p align="center"><img src="docs/takeover.gif" width="760" alt="El usuario mantiene pulsada la ventana flotante para tomar el control de la pantalla en segundo plano, desplaza y toca, y luego la devuelve y el agente continúa"></p>
+<p align="center"><sub>Toma el control cuando quieras: mantén pulsada la ventana flotante para manejar tú la pantalla en segundo plano y luego devuélvela. <a href="docs/promo/takeover.mp4?raw=true">Descargar MP4</a></sub></p>
+
+<p align="center"><img src="docs/agents.png" width="860" alt="Minis, Eta, RikkaHub y Muse controlando a la vez una app de foro en la pantalla en segundo plano mediante vscreen"></p>
+<p align="center"><sub>Un solo comando de instalación: cuatro agentes de Android distintos (Minis, Eta, RikkaHub, Muse) se conectan y controlan la pantalla en segundo plano.</sub></p>
+
+<p align="center"><img src="docs/tour.gif" width="760" alt="Un recorrido por las pestañas Ahora, Conectar, Registros y Ajustes de la app"></p>
+<p align="center"><sub>Recorrido por la app (<a href="docs/promo/tour.mp4?raw=true">Descargar MP4</a> · <a href="docs/promo/background.mp4?raw=true">MP4 de demostración en segundo plano</a> · <a href="docs/promo/mix.mp4?raw=true">montaje combinado de 34 s</a>). Música: «Wallpaper» de Kevin MacLeod (incompetech.com), <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>.</sub></p>
+
+</details>
+
+## Características principales
+
+- **Ejecución realmente en segundo plano**: abre apps, toca, desliza, escribe, pulsa teclas y verifica cada paso en una pantalla aislada en segundo plano, sin ocupar adb ni modificar la depuración inalámbrica.
+- **Percepción clara y línea de tiempo**: combina Accesibilidad (solo lectura) con OCR en el dispositivo (PP-OCRv6 / ML Kit), informa de los cambios de pantalla y de las ventanas emergentes pasajeras entre rondas, y admite ampliación, reproducción, recogida paginada y vigilancias en segundo plano.
+- **Control con intervención humana**: una ventana flotante codificada por colores muestra quién controla la pantalla; mantén pulsado 0,5 s para tomar el control o detenerlo con un toque; admite preguntas al usuario (`ask`), rutinas grabadas (`teach`) y pasos a la pantalla principal para contraseñas o códigos (`handoff`).
+- **Permisos por agente y confirmación reforzada**: cada agente usa su propio token y su nivel de permisos con una tabla de 6 filas (Solo ver / Steady / Easy / Full); las apps se pueden marcar como Bloqueada o Solo lectura, y los pagos o las acciones de alto riesgo requieren confirmación con biometría o PIN en el teléfono.
+- **Cualquier agente, cualquier modelo**: no se ejecuta ningún modelo de IA en el teléfono; cualquier cosa que hable CLI, MCP o HTTP puede conectarse.
+
+## Inicio rápido
+
+### 1. Instalación y configuración
+
+1. Descarga e instala el APK y abre Agent-VScreen.
+2. En **Configuración inicial**, elige un origen de los permisos:
+   - **Shizuku / bifurcaciones compatibles (predeterminado)**: inicia Shizuku (o una bifurcación compatible con `API_V23`, como Sui o AXManager) y toca **Conceder**. Hay que reiniciar el servicio cada vez que se reinicia el teléfono.
+   - **Root**: en un teléfono con root (o cuando el Shizuku oficial esté restringido en Android 17+), toca **Usar Root en su lugar (sin necesidad de Shizuku)** y aprueba el aviso.
+3. Toca **Activar automáticamente** para conceder el permiso de superposición, las notificaciones, Accesibilidad (solo lectura) y la exención de batería; en ROM de fabricante (Honor, Huawei, Xiaomi, OPPO, vivo), permite también el inicio automático y la actividad en segundo plano.
+
+<a id="verificar-un-apk-descargado"></a>
+<details>
+<summary>Verificar la firma de un APK descargado</summary>
+
+Antes de instalar, verifica con [`apksigner`](https://developer.android.com/tools/apksigner) de Android SDK Build Tools y compara la huella SHA-256 del certificado oficial de publicación (`CN=Agent-VScreen`):
+
+```sh
+apksigner verify --print-certs downloaded.apk
+```
+
+`56:B1:48:24:54:9E:69:80:17:EB:A9:07:CB:C3:34:7E:E3:A4:BA:30:90:7E:FB:D6:06:8E:A5:1F:F4:49:57:56`
+
+`apksigner` muestra la huella en minúsculas y sin dos puntos. Compara la huella del certificado (no el hash del archivo APK) y no lo instales si no coincide.
+
+</details>
+
+### 2. Conectar un agente
+
+Abre **Conectar › Conectar un agente nuevo**, elige dónde se ejecuta el agente y cómo se conecta, y toca **Copiar mensaje de configuración** para enviarlo tal cual. Los tokens nuevos son permanentes de forma predeterminada; también puedes elegir 30, 7 o 1 día, o, para CLI, HTTP y Operit, un **código de configuración de un solo uso válido 10 min (`avc_...`)** que evita que el token aparezca en el historial de chat y de la shell. Las credenciales copiadas se marcan como `IS_SENSITIVE` para ocultar la vista previa del portapapeles.
+
+| Modo | Métodos de conexión | Notas |
+|---|---|---|
+| **Este teléfono** (predeterminado) | CLI `vscreen` / MCP / HTTP / [Operit ToolPkg](integrations/operit/) | Escucha solo en `127.0.0.1:18765`; no es accesible desde fuera del teléfono |
+| **Remoto privado** | Tailscale integrado (recomendado, compatible con Headscale) / aplicación Tailscale / SSH | Solo en tu red de Tailscale; las solicitudes desde la app externa deben estar firmadas de forma predeterminada |
+| **En la nube (MCP público)** (experimental, desactivado de forma predeterminada) | Tailscale Funnel / Cloudflare Tunnel / ngrok + OAuth 2.1 | Tarjeta de vinculación en el teléfono (muestra el código de vinculación y la dirección de origen; biometría o PIN); `system` nunca se expone; se desactiva automáticamente tras 24 h sin solicitudes autenticadas |
+
+Para todos los detalles del protocolo, los límites de seguridad, la lista de capacidades y las limitaciones conocidas, consulta [API.md](API.md).
+
+## Documentación
+
+- [API.md](API.md) (en chino): referencia de CLI, MCP y HTTP, lista de capacidades, sesiones y vigilancias, modelo de seguridad, MCP remoto/público y limitaciones conocidas.
+- [docs/REFERENCE.md](docs/REFERENCE.md): todas las opciones de cada comando y códigos de resultado (generado desde el código).
+- [docs/CHANGELOG.md](docs/CHANGELOG.md): historial completo de versiones ([中文](docs/CHANGELOG.zh-CN.md)).
+- [docs/TASKS.md](docs/TASKS.md) · [docs/RELEASE-PROCESS.md](docs/RELEASE-PROCESS.md): lista de pruebas en dispositivo antes de publicar y controles de firma de la versión.
+
+## Compilar desde el código fuente
+
+Requiere JDK 21 y el SDK de Android (compileSdk 37):
+
+```bash
+echo "sdk.dir=/path/to/android-sdk" > local.properties
+./gradlew :app:assembleRelease
+```
+
+Para incluir los canales integrados de Tailscale/ngrok (`tsbridge/`) y Cloudflare Tunnel (`cloudflared/`), ejecuta primero `./tsbridge/build.sh` y `./cloudflared/build.sh`. Consulta [`keystore.properties.example`](keystore.properties.example) para la firma local y [docs/RELEASE-PROCESS.md](docs/RELEASE-PROCESS.md) para el proceso de publicación.
+
+## Licencia y agradecimientos
+
+MIT. Los modelos OCR incluidos (`app/src/main/assets/vscreen-ocr/`) son de PaddleOCR (Apache-2.0). El detector opcional de iconos sin texto (`app/src/main/assets/vscreen-detector/model.onnx` y [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)) es un archivo de datos independiente con AGPL-3.0, que solo se habilita con el consentimiento del usuario.
+
+Agradecimientos: [LINUX DO](https://linux.do) · [OpenMinis](https://github.com/OpenMinis)
