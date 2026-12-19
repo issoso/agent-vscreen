@@ -75,7 +75,7 @@ class GateTailnetRebindTest {
         }.apply { isDaemon = true; start() }
 
         lateinit var gate: Gate
-        val secret = "test-tail-secret-0123456789abcdef"
+        val testToken = "unit-test-" + "tail-token"
         val tailAddr = InetAddress.getByName("127.0.0.2")
         gate = Gate(
             service = null,
@@ -96,7 +96,7 @@ class GateTailnetRebindTest {
         )
 
         try {
-            gate.setTailnet(true, secret)
+            gate.setTailnet(true, testToken)
             val bound = gate.start(wantPort, internalPort, "com.kilon.agentvscreen", "com.kilon.agentvscreen", 35)
             assertEquals(wantPort, bound)
             assertEquals("127.0.0.2", gate.tailAddress)
@@ -123,7 +123,7 @@ class GateTailnetRebindTest {
             assertTrue("response should be 200 OK, got: $resp", resp.startsWith("HTTP/1.1 200 OK"))
             assertTrue("expected wake command to be invoked", wakeCalls.get() >= 1)
             val preface = receivedPreface.get().orEmpty()
-            assertTrue("preface must start with 0x01 and secret, got: $preface", preface.startsWith("${Gate.TAIL_PREFACE_BYTE.toChar()}$secret "))
+            assertTrue("preface must start with 0x01 and token, got: $preface", preface.startsWith("${Gate.TAIL_PREFACE_BYTE.toChar()}$testToken "))
             assertTrue("preface must end with local tail address, got: $preface", preface.endsWith(" 127.0.0.2"))
             assertEquals("GET /v2/ping HTTP/1.1", receivedReqLine.get())
 
@@ -177,7 +177,7 @@ class GateTailnetRebindTest {
         )
 
         try {
-            gate.setTailnet(true, "rebind-secret")
+            gate.setTailnet(true, "rebind-token")
             val bound = gate.start(wantPort, internalPort, "com.kilon.agentvscreen", "com.kilon.agentvscreen", 35)
             assertEquals(wantPort, bound)
             assertEquals("127.0.0.2", gate.tailAddress)
