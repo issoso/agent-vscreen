@@ -2,6 +2,17 @@
 
 Full release history follows newest first. See also [GitHub Releases](https://github.com/kilolonion/agent-vscreen/releases) and [中文版本记录](CHANGELOG.zh-CN.md).
 
+## 2.1.1-beta9 (versionCode 123)
+
+Fixes old words and late errors that an agent could miss, and reads the screen less often for the same result. The signature is unchanged: install over 2.1.0 or an earlier beta.
+
+- **No more words from before.** Whether the picture had changed was judged on a very small copy of it, and if not, the words read last were used again. Another number, a switch or a whole line of text could pass for no change, so on pages that have words only in the picture, such as games and canvases, the agent went on getting the old ones. Now only the same pixels keep their words. Areas that move by themselves, such as a video, may differ, but not under words.
+- **What comes late is told.** Some pages say that something worked and show an error half a second later. Only short replies looked on for 0.8 s, and a small message did not count as a change, so both kinds could miss it. Every reply that says "done" now looks on first, small changes of text are read again, and what "came up only after the last step was done" is said in words. Time the picture has already been still counts. With `--fast`, and on pages that move all over, long replies do not wait longer.
+- **Less reading twice.** The screen was read as soon as it changed, often halfway through, and again when it had settled. It is now read when it rests, for which each app gets the time it usually takes, opening counted apart. The same 16 operations took about 31% fewer readings and 38% less reading time; the operations themselves take about as long as before. Waiting for given words and `--watch` still read at once.
+- **New: Text recognition frequency** (Settings › Recognition and recording): automatic, more often, save battery.
+- A page that moves all over is no longer read twice for one reply.
+- After a tap that changes nothing, the extra time spent looking is now part of the step's `waited_ms`.
+
 ## 2.1.1-beta8 (versionCode 122)
 
 Deals with taps that open nothing and muting that does not hold on vivo and iQOO phones, lets you switch icon models freely, and adds a Storage page. The signature is unchanged: install over 2.1.0 or an earlier beta.

@@ -38,6 +38,24 @@ object Changes {
     /** Releases ordered newest first. Add a new [Release] entry whenever versionCode bumps. */
     val releases: List<Release> = listOf(
         Release(
+            versionCode = 123,
+            versionName = "2.1.1-beta9",
+            items = listOf(
+                Item(Kind.IMPROVED, Audience.BOTH, "agent 不再拿到旧文字",
+                    "画面上的数字、开关状态或整行字换了，之前可能沿用上次识别的结果。现在只有画面完全相同才沿用。",
+                    "No more words from before",
+                    "Another number, a switch or a new line of text could go unnoticed, and the agent got the words read last. Now only the same picture keeps its words."),
+                Item(Kind.IMPROVED, Audience.BOTH, "迟到的错误也会告诉 agent",
+                    "有的页面先显示成功，稍后才弹出错误。现在报告完成前都会多看一眼。",
+                    "Late errors are told",
+                    "Some pages say that something worked and show an error a moment later. Every reply now looks once more before it says \"done\"."),
+                Item(Kind.NEW, Audience.USER, "文字识别频率",
+                    "默认等画面停稳再识别，少做重复工作。也可以选更及时或更省电。",
+                    "Text recognition frequency",
+                    "By default the screen is read once it has settled, not twice. You can also choose more often or save battery."),
+            ),
+        ),
+        Release(
             versionCode = 122,
             versionName = "2.1.1-beta8",
             items = listOf(

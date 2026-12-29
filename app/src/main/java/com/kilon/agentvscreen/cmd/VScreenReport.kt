@@ -1573,6 +1573,8 @@ internal fun VScreenOffloadHandler.fourBlocks(
         return formatSystemToasts(evs, vdPkg, mainPkgNow, received, endMs)
     }
     var toastLines: List<String> = collectSystemToasts(System.currentTimeMillis())
+    /** What came up after the last step was done and its condition met. */
+    var lateLine: String? = null
 
     val reasons: List<String> = if (actLoud == null) {
         emptyList()
@@ -1623,7 +1625,11 @@ internal fun VScreenOffloadHandler.fourBlocks(
                 snap = snapshot(d)
                 extraLookMs = SystemClock.elapsedRealtime() - tRe
                 attachSnapNotes(snap)
-                if (little) afterChanged = PageBook.diffElements(Loud.textElements(before), Loud.textElements(snap.els)).totalChanges > 0
+                val diff = PageBook.diffElements(Loud.textElements(before), Loud.textElements(snap.els))
+                if (little) afterChanged = diff.totalChanges > 0
+                // Said in words: the page as a whole may be one the caller knows, and then only its number is given.
+                val words = (diff.added + diff.modified.map { it.second }).filter { it.kind == ElKind.TEXT && !it.password && !it.placeholder }.map { it.text.trim() }.filter { it.isNotEmpty() }.distinct()
+                if (afterChanged && words.isNotEmpty()) lateLine = tr(S.vscreen_report_after_the_last_step, list(words, 6))
             }
             toastLines = collectSystemToasts(System.currentTimeMillis())
             loudReasons(
@@ -1778,7 +1784,7 @@ internal fun VScreenOffloadHandler.fourBlocks(
     timing.trackMs = SystemClock.elapsedRealtime() - tTrack
 
     val wordEv = wordEvents(d, from, System.currentTimeMillis())
-    val wordStaticWithToasts = wordEv.staticLines + toastLines
+    val wordStaticWithToasts = listOfNotNull(lateLine) + wordEv.staticLines + toastLines
     val sinceHead = sinceHeader(from, now, totalActionMs, received)
     val sheetNote = when {
         isDragStrip -> tr(S.vscreen_report_drag_strip_frames_before_down, shownCells.size)
