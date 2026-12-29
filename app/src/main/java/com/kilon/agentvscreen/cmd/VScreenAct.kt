@@ -603,7 +603,7 @@ internal class Probe(
                         when {
                             // After an action: not settled before the app reacted (unless it never does: GRACE_MS).
                             waitingForChange && now - actionAt < GRACE_MS -> null
-                            s >= 500L && now - since >= 300L -> tr(S.vscreen_act_unchanged_for_ms, where(c), s)
+                            s >= 500L && now - since >= 300L -> { if (c.area == null) restMs = s; tr(S.vscreen_act_unchanged_for_ms, where(c), s) }
                             now - since >= 1_200L && q.size >= 5 && steady(q.map { it.second }) -> tr(S.vscreen_act_is_left_with_only_a, where(c), (q.maxOf { it.second } * 100).roundToInt().coerceAtLeast(1))
                             else -> null
                         }
@@ -631,6 +631,10 @@ internal class Probe(
 
     /** 2.0.0-beta3 (3.13): the kind of the condition that most recently matched in [poll]. */
     var lastMetKind: CondKind? = null
+        private set
+
+    /** How long the whole picture had been still when `stable` matched; 0 when it matched on small, even motion. */
+    var restMs = 0L
         private set
 
     /** 2.0.0-beta5 (5.7 #2): frame age (ms) from [VScreenDisplay.ColorWatch.lastImgAgeMs] on the most recent COLOR hit. */
@@ -737,8 +741,8 @@ internal fun steady(diffs: List<Double>): Boolean {
     return mx <= 0.08 && mx <= mn * 1.6 + 0.003
 }
 
-/** How one wait ended: [met] = the condition's fact, [stopped] = a stop condition's fact, else it timed out. */
-internal class WaitOut(val met: String?, val stopped: String?, val ms: Long, val metKind: CondKind? = null)
+/** How one wait ended: [met] = the condition's fact, [stopped] = a stop condition's fact, else it timed out. [restMs]: how long the whole picture had not changed at the end, where the wait was for that. */
+internal class WaitOut(val met: String?, val stopped: String?, val ms: Long, val metKind: CondKind? = null, val restMs: Long = 0L)
 
 /** 2.0.0-beta5 (5.2): result of one short-range rule check pass inside [waitOn] or before a step. */
 internal data class RuleTick(val elapsedMs: Long, val stopped: String? = null)
@@ -781,7 +785,7 @@ internal fun waitOn(
                 stop?.poll()?.let { return WaitOut(null, it, SystemClock.elapsedRealtime() - t0) }
             }
         }
-        probe?.poll()?.let { return WaitOut(it, null, SystemClock.elapsedRealtime() - t0, probe.lastMetKind) }
+        probe?.poll()?.let { return WaitOut(it, null, SystemClock.elapsedRealtime() - t0, probe.lastMetKind, probe.restMs) }
         if (SystemClock.elapsedRealtime() >= deadline) return WaitOut(null, null, SystemClock.elapsedRealtime() - t0)
     }
 }
@@ -1033,6 +1037,8 @@ internal fun VScreenOffloadHandler.runSegment(
     var activeCleanTopBoundary = false
     var beforeFirstDispatch = false
     var runningRule = false
+    // How long the picture had already been still when the last step was over: the look after it starts there.
+    var restAtEnd = 0L
     fun screenNowParts(): ScreenNowParts = runCatching {
         val sn = snapshot(d)
         buildScreenNowParts(sn.activity, sn.els)
@@ -1187,6 +1193,7 @@ internal fun VScreenOffloadHandler.runSegment(
         return w
     }
     fun runOne(step: Step, label: String, depth: Int, quick: Boolean, own: Boolean, nestedBlock: Boolean = false) {
+        restAtEnd = 0L
         if (stoppedBy != null || missed != null || outcome != "done") { if (own) { skipped++; outs += StepOut(label, step.raw, "skipped", "") }; return }
         checkInterrupts(d, Call.current())
         beforeFirstDispatch = false
@@ -1549,6 +1556,7 @@ internal fun VScreenOffloadHandler.runSegment(
                     }
                 }
             }
+            restAtEnd = if (w.met != null) w.restMs else 0L
             so.waitedFor = conds.joinToString(" or ") { it.raw }; so.waitMs = w.ms; so.waitMet = w.met != null; so.metCondKind = w.metKind
             var waitTxt = when {
                 w.stopped != null -> { stoppedBy = w.stopped; stoppedAt = label; so.status = "stopped"; tr(S.vscreen_act_stop_condition_at, s1(w.ms), w.stopped) }
@@ -1601,8 +1609,10 @@ internal fun VScreenOffloadHandler.runSegment(
                             try { waitOn(d, p, 3_000L, stop, ruleLives) { checkRules(stepNumOf(label), RuleFired.ContextKind.DURING_WAIT) } } finally { p.close() }
                         })
                     same = late.same
+                    so.waitMs = late.endMs
+                    restAtEnd = if (same == true) late.endMs else late.settle?.restMs ?: 0L
                     late.waitText()?.let {
-                        waitTxt = it; so.waitMs = late.endMs; so.waitMet = late.stopped == null && late.settle?.met != null
+                        waitTxt = it; so.waitMet = late.stopped == null && late.settle?.met != null
                         if (so.waitMet == true) so.metCondKind = late.settle?.metKind ?: CondKind.STABLE
                     }
                     late.stopped?.let { stoppedBy = it; stoppedAt = label; so.status = "stopped" }
@@ -1800,7 +1810,7 @@ internal fun VScreenOffloadHandler.runSegment(
         beforeFailed = beforeFailed,
         segmentSig = if (outcome == "done" && !retried && lastUsedSeg == null) segmentSig(steps) else null,
         afterStartMs = afterStartMs,
-        afterStartMonoAt = Clock.monoMs(),
+        afterStartMonoAt = Clock.monoMs() - restAtEnd,
         startMonoAt = t0,
         excludeWindows = claimedWindows.toList(),
         rulesFired = rulesFired.toList(),
@@ -3183,6 +3193,7 @@ internal fun VScreenOffloadHandler.act(sid: String?, args: OffloadArgs): NativeO
         prevReturnAt = prevReturnAt,
         excludeWindows = out.excludeWindows,
         rulesFired = out.rulesFired,
+        fast = args.hasFlag("fast"),
         hasRules = rules.isNotEmpty(),
         usedHold = wantHold,
     )

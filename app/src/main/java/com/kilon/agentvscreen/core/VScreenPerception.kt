@@ -46,7 +46,7 @@ object VScreenPerception {
         @Volatile var readingAt = 0L            // elapsedRealtime of the frame behind [reading]
         @Volatile var readingEpoch = 0L         // wall-clock epoch ms of the frame behind [reading]
         @Volatile var readingVersion = -1L      // frame version behind [reading]
-        @Volatile var readingSmall: Bitmap? = null  // small copy of that frame (is the picture still the same?)
+        @Volatile var readingFrame: Bitmap? = null  // that frame itself (is the picture still the same?); the display's, never recycled here
         @Volatile var forceOcr = false
         @Volatile var ocrRunning = false
         @Volatile var ocrMs = 0L
@@ -214,32 +214,23 @@ object VScreenPerception {
     }
 
     /**
-     * v0.5: the latest reading when it was taken of exactly this picture: the same frame [version], or a frame that
-     * looks the same (no sampled pixel differs). Null = the words of [frame] are not known yet.
+     * v0.5: the latest reading when it was taken of exactly this picture: the same frame [version], or a frame with the
+     * same pixels. Null = the words of [frame] are not known yet.
      */
     internal fun readingFor(displayId: Int, frame: Bitmap, version: Long): VScreenOcr.Result? {
         val w = watcher(displayId) ?: return null
-        val (r, v, sm) = synchronized(w.lock) { Triple(w.reading, w.readingVersion, w.readingSmall) }
+        val (r, v, old) = synchronized(w.lock) { Triple(w.reading, w.readingVersion, w.readingFrame) }
         if (r == null || r.error != null) return null
         if (v == version) return r
-        if (sm == null) return null
-        val cur = small(frame)
-        return try {
-            synchronized(w.lock) {
-                if (sm.isRecycled || sm.width != cur.width || sm.height != cur.height) null
-                // 1.3: a playing area differs in every frame; outside it the picture is the same, and so are its words.
-                // 1.4.0-beta5 (test: collect right after launching another app returned the previous app's words, 3 in
-                // 9): when the moving areas cover most of the picture (an animated weather background), "the same
-                // outside them" compares almost nothing, and another app's reading passed for this one. Then only the
-                // exact frame counts.
-                else {
-                    val m = mask(displayId)
-                    val skip = m?.rectsIn(cur.width, cur.height).orEmpty()
-                    if (m?.mostly == true) null
-                    else if (Change.same(sm, cur, Change.Level.TINY, skip = skip)) r else null
-                }
-            }
-        } finally { cur.recycle() }
+        if (old == null) return null
+        // 1.3: a playing area differs in every frame; outside it the picture is the same, and so are its words.
+        // 1.4.0-beta5 (test: collect right after launching another app returned the previous app's words, 3 in
+        // 9): when the moving areas cover most of the picture (an animated weather background), "the same
+        // outside them" compares almost nothing, and another app's reading passed for this one. Then only the
+        // same picture counts.
+        val m = mask(displayId)?.takeUnless { it.mostly }
+        val keep = if (m == null) emptyList() else still(r.items, m).map { it.box }
+        return r.takeIf { Change.identicalBut(frame, old, m?.rectsIn(frame.width, frame.height).orEmpty(), keep) }
     }
 
     /** Confirm the latest reading is still on screen (e.g. when snapshot reuses it), counting as a consecutive look. */
@@ -295,17 +286,15 @@ object VScreenPerception {
         if (r.error != null) return
         val (words, boxes) = if (VScreenActivity.uniform(frame)) emptyList<String>() to emptyMap()
         else wordsAndBoxesOf(still(r.items, mask(displayId)), a11y.map { it to a11yBoxes[VScreenOcr.norm(it)] })
-        val sm = small(frame)
         synchronized(w.lock) {
-            if (!w.running || w.d.released) { sm.recycle(); return }
+            if (!w.running || w.d.released) return
             if (w.readingVersion > version) {
-                sm.recycle()
                 recordReadingLocked(w, frameEpochMs, words, boxes)
                 w.lock.notifyAll()
                 return
             }
             w.reading = r; w.readingAt = SystemClock.elapsedRealtime(); w.readingEpoch = frameEpochMs; w.readingVersion = version
-            w.readingSmall?.recycle(); w.readingSmall = sm
+            w.readingFrame = frame
             w.forceOcr = false
             recordReadingLocked(w, frameEpochMs, words, boxes)
             w.lock.notifyAll()
@@ -567,16 +556,11 @@ object VScreenPerception {
                             if (r != null && r.error == null && w.running && !d.released) {
                                 val (words, boxes) = if (uniform) emptyList<String>() to emptyMap()
                                 else wordsAndBoxesOf(still(r.items, mask(d.displayId)), a11yPairs)
-                                val sm = small(frameCopy)
                                 synchronized(w.lock) {
-                                    if (!w.running || d.released) {
-                                        sm.recycle()
-                                    } else {
+                                    if (w.running && !d.released) {
                                         if (frameVer >= w.readingVersion) {
                                             w.reading = r; w.readingAt = frameAt; w.readingEpoch = frameEpoch; w.readingVersion = frameVer
-                                            w.readingSmall?.recycle(); w.readingSmall = sm
-                                        } else {
-                                            sm.recycle()
+                                            w.readingFrame = frameCopy
                                         }
                                         recordReadingLocked(w, frameEpoch, words, boxes)
                                     }
@@ -688,7 +672,7 @@ object VScreenPerception {
         w.running = false
         w.prevTiny?.recycle(); w.prevTiny = null
         synchronized(w.lock) {
-            w.readingSmall?.recycle(); w.readingSmall = null
+            w.readingFrame = null
             w.lock.notifyAll()
         }
     }

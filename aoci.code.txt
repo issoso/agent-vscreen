@@ -436,6 +436,7 @@ PayGuardKeyTest.kt[TS5S]: F:测试按键与滑动拖动触发付款时与点按�
 LookOnlyTest.kt[TS5S]: F:测试只看或逐步询问的agent发只等待的act时不带上应用存下的前置/收尾步骤与暂停 | R:code:app/src/main/java/com/kilon/agentvscreen/cmd/VScreenOffloadHandler.kt,code:app/src/main/java/com/kilon/agentvscreen/cmd/VScreenAct.kt | A:- | S:-
 
 ===/<repository>/app/src/test/java/com/kilon/agentvscreen/core/===
+ExactReadingTest.kt[TP4T]: F:测试识别结果只对像素相同的画面复用，自己在动的区域可以不同但不能压到文字 | R:code:app/src/main/java/com/kilon/agentvscreen/core/Change.kt,code:app/src/main/java/com/kilon/agentvscreen/core/VScreenOcr.kt | A:- | S:-
 ReadingPaceTest.kt[TP4T]: F:测试过渡画面等停稳再读、一直在动的页面到上限仍读、各设置与命令的差别及按应用学习时长 | R:code:app/src/main/java/com/kilon/agentvscreen/core/ReadingPace.kt | A:- | S:-
 BackgroundLoadTest.kt[TP4T]: F:验证动态画面在命令间降低后台读屏频率、有命令时回到基础频率以及关录像时的采帧上限 | R:code:app/src/main/java/com/kilon/agentvscreen/core/VScreenPerception.kt | A:- | S:命令运行和命令间隔的资源策略不能合并成同一帧间隔。
 ClockTest.kt[TR6T]: F:验证时钟入口的墙钟独立、休眠时长进入预算、Android假时钟冻结时阻塞仍收敛，以及持久时戳回拨安全 | R:code:app/src/main/java/com/kilon/agentvscreen/core/Clock.kt | A:- | S:-

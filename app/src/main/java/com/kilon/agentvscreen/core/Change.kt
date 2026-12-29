@@ -95,6 +95,27 @@ object Change {
         b != null && !a.isRecycled && !b.isRecycled && (a === b || runCatching { a.sameAs(b) }.getOrDefault(false))
 
     /**
+     * [identical], but for what moves by itself ([skip]). Inside [keep] every pixel counts all the same: words that lie
+     * partly in a moving area are still taken for the words of the page.
+     */
+    internal fun identicalBut(a: Bitmap, b: Bitmap?, skip: List<Rect>, keep: List<Rect> = emptyList()): Boolean {
+        if (identical(a, b)) return true
+        if (skip.isEmpty() || b == null || a.isRecycled || b.isRecycled || a.width != b.width || a.height != b.height) return false
+        val w = a.width
+        val pa = IntArray(w * STRIP); val pb = IntArray(w * STRIP)
+        for (top in 0 until a.height step STRIP) {
+            val h = minOf(STRIP, a.height - top)
+            a.getPixels(pa, 0, w, 0, top, w, h); b.getPixels(pb, 0, w, 0, top, w, h)
+            for (i in 0 until w * h) if (pa[i] != pb[i]) {
+                val x = i % w; val y = top + i / w
+                if (skip.none { it.contains(x, y) } || keep.any { it.contains(x, y) }) return false
+            }
+        }
+        return true
+    }
+    private const val STRIP = 32
+
+    /**
      * 2.1.0-beta1: every pixel inside [regions] is the same, and the rest of the picture changed no more than
      * [rest]. A result field's own boxes may not change at all; a clock or a spinner elsewhere on the page may.
      * 2.1.0-beta2: [skip] (areas that keep moving by themselves) is left out of the rest; never out of [regions].

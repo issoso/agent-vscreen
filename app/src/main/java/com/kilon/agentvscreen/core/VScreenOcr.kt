@@ -63,7 +63,8 @@ internal object VScreenOcr {
         val frameVersion: Long,
         val ms: Long,
         val error: String?,
-        val sig: ScreenSig? = null,
+        /** The picture these words were read from, while somebody still has it: they stand for no other. */
+        val frame: java.lang.ref.WeakReference<Bitmap>? = null,
         val engine: String = ENGINE,
         /** Set when the accurate engine was asked for but failed and ML Kit answered instead. */
         val fallback: String? = null,
@@ -149,16 +150,12 @@ internal object VScreenOcr {
     const val THERMAL_LIMIT = "THERMAL_LIMIT"
     fun thermalLine(): String = tr(S.vscreen_ocr_the_phone_is_hot_so)
 
-    private fun reusable(c: Result?, displayId: Int, frame: Bitmap, version: Long, exactFrame: Boolean): Boolean {
-        // Neither a coarse signature nor a (display ID, version) reused after recreation is
-        // identity proof. Field reads are isolated from the shared perception cache.
+    internal fun reusable(c: Result?, displayId: Int, frame: Bitmap, exactFrame: Boolean): Boolean {
+        // Only the same pixels are the same words. A small picture of each compared alike when a digit, a switch or a
+        // whole line of text had changed, and the words from before were reported. A (display ID, version) is used again
+        // after a screen is made anew, so it proves nothing either. Field reads are isolated from the shared cache.
         if (exactFrame || c == null || c.displayId != displayId || c.error != null) return false
-        if (c.frameVersion == version) return true
-        // A new frame number with the same picture (cursor blink, redraw) reuses the result.
-        val sig = ScreenSig.of(frame) ?: return false
-        val old = c.sig ?: return false
-        val ch = sig.compare(old)
-        return ch.kind == ScreenSig.Kind.NONE && ch.ratio < Change.Level.STILL.max
+        return Change.identical(frame, c.frame?.get())
     }
 
     /**
@@ -501,13 +498,13 @@ internal object VScreenOcr {
             return Result(emptyList(), displayId, version, 0L, msg)
         }
         val ac = accurateCache
-        if (accurate && reusable(ac, displayId, frame, version, exactFrame)) return ac!!
+        if (accurate && reusable(ac, displayId, frame, exactFrame)) return ac!!
         var fallback: String? = null
         // While warm (`limited` && !`ocrPaused`), skip heavy ONNX PP-OCRv6 and use fast ML Kit instead so on-demand OCR stays available.
         val throttleHeavy = com.kilon.agentvscreen.host.ThermalGuard.limited && !mlkitCrashed
         val wantPaddle = !paddleCrashed && !throttleHeavy && (accurateEnabled() && accurate || (mlkitCrashed && ctx != null && VScreenPaddleOcr.available(ctx)))
         if (wantPaddle && ctx != null) {
-            if (reusable(ac, displayId, frame, version, exactFrame)) return ac!!
+            if (reusable(ac, displayId, frame, exactFrame)) return ac!!
             // 2.0.0-beta12 (test: 19 "PP-OCRv6 busy … switched to ML Kit" in one round): a reading already running is
             // almost always the background watcher reading this same picture. Wait for it as long as a reading takes
             // on this phone now (a hot phone took ~7 s, more than the old fixed 3 s), then share its result when the
@@ -516,7 +513,7 @@ internal object VScreenOcr {
                 val budget = shareWaitMs(accurateMs, VScreenPaddleOcr.busyMs())
                 if (VScreenPaddleOcr.awaitIdle(budget)) {
                     val shared = accurateCache
-                    if (reusable(shared, displayId, frame, version, exactFrame)) return shared!!
+                    if (reusable(shared, displayId, frame, exactFrame)) return shared!!
                 }
             }
             val t0 = SystemClock.elapsedRealtime()
@@ -525,7 +522,7 @@ internal object VScreenOcr {
                 val took = SystemClock.elapsedRealtime() - t0
                 accurateMs = if (accurateMs == 0L) took else (accurateMs * 3 + took) / 4
                 fastError = null
-                return Result(items, displayId, version, took, null, ScreenSig.of(frame),
+                return Result(items, displayId, version, took, null, java.lang.ref.WeakReference(frame),
                     engine = VScreenPaddleOcr.ENGINE).also { if (!exactFrame) accurateCache = it }
             } catch (t: Throwable) {
                 if (mlkitCrashed) {
@@ -620,7 +617,7 @@ internal object VScreenOcr {
             return Result(emptyList(), displayId, version, 0L, msg)
         }
         val c = cache
-        if (reusable(c, displayId, frame, version, exactFrame)) return c!!
+        if (reusable(c, displayId, frame, exactFrame)) return c!!
         val t0 = SystemClock.elapsedRealtime()
         return try {
             // 1.4.2-beta6: ML Kit gets longer while an accurate reading still runs beside it (they share the CPU; on
@@ -630,7 +627,7 @@ internal object VScreenOcr {
             for (block in text.textBlocks) for (line in block.lines) items += segment(line)
             items.sortWith(compareBy<Item>({ it.box.top / 8 }, { it.box.left }))
             fastError = null
-            Result(items, displayId, version, SystemClock.elapsedRealtime() - t0, null, ScreenSig.of(frame)).also { if (!exactFrame) cache = it }
+            Result(items, displayId, version, SystemClock.elapsedRealtime() - t0, null, java.lang.ref.WeakReference(frame)).also { if (!exactFrame) cache = it }
         } catch (t: Throwable) {
             val cause = t.cause ?: t
             AppLogger.warning(TAG, "OCR failed: ${cause.javaClass.simpleName}: ${cause.message}")

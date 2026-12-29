@@ -142,6 +142,7 @@ internal class ActLoudCtx(
     val excludeWindows: List<LongRange> = emptyList(),
     val rulesFired: List<RuleFired> = emptyList(),
     val hasRules: Boolean = false,
+    val fast: Boolean = false,
     val usedHold: Boolean = false,
     val hasBefore: Boolean = false,
     val beforeFailed: Boolean = false,
@@ -602,6 +603,13 @@ internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 1
         return Snap(fv?.first, fv?.second ?: -1L, items, elements, act, reused, mask,
             problem ?: VScreenOcr.downLine(null), fellBack, stale, tasks?.size)
     }
+}
+
+/** Something was drawn after [s] was taken, outside the areas that move by themselves. */
+private fun drawnSince(d: VScreenDisplay, s: Snap): Boolean {
+    val was = s.frame ?: return false
+    val (now, version) = d.latestWithVersion() ?: return false
+    return version != s.version && !com.kilon.agentvscreen.core.Change.identicalBut(now, was, s.mask?.rectsIn(now.width, now.height).orEmpty())
 }
 
 /** What differs between [a] and [b] is the page moving as it always does, not another page: a second reading finds it no calmer. */
@@ -1588,8 +1596,11 @@ internal fun VScreenOffloadHandler.fourBlocks(
             forced = actLoud.forced,
         )
         val pre = loudReasons(baseInput)
-        if (pre.isEmpty()) {
-            // 3.2 & 3.13: observe until AFTER_MS = 800ms after last expectation met, only when all other reasons are false.
+        // 3.2 & 3.13: what a step brings about may come late (an error over the page that said it worked). Whoever is told
+        // "done" is told it after AFTER_MS without a change, in a long reply as in a short one: the caller may be about to
+        // finish on it. Not where the page moves all over anyway, nor for --fast, which asks for no looking in between.
+        val lookAfter = outcome == "done" && actLoud.stepsWritten.isNotEmpty() && !actLoud.fast && snap.mask?.mostly != true
+        if (pre.isEmpty() || lookAfter) {
             val tAfter = SystemClock.elapsedRealtime()
             val wait = Clock.Wait((actLoud.afterStartMonoAt + Loud.AFTER_MS - Clock.monoMs()).coerceAtLeast(0L))
             while (true) {
@@ -1603,12 +1614,16 @@ internal fun VScreenOffloadHandler.fourBlocks(
             d.latestWithVersion()?.let { (bmp, ver) ->
                 VScreenRecorder.offerFresh(d, bmp, ver, snap.activity?.substringBefore('/') ?: actLoud.startPkg)
             }
-            val afterChanged = hasPictureEvent(d, actLoud.afterStartMs, System.currentTimeMillis(), actLoud.firstActionMask, actLoud.excludeWindows)
-            if (afterChanged) {
+            var afterChanged = hasPictureEvent(d, actLoud.afterStartMs, System.currentTimeMillis(), actLoud.firstActionMask, actLoud.excludeWindows)
+            // Too little for a change of the picture may still be other words (a line under a field, a number).
+            val little = !afterChanged && drawnSince(d, snap)
+            if (afterChanged || little) {
                 val tRe = SystemClock.elapsedRealtime()
+                val before = snap.els
                 snap = snapshot(d)
                 extraLookMs = SystemClock.elapsedRealtime() - tRe
                 attachSnapNotes(snap)
+                if (little) afterChanged = PageBook.diffElements(Loud.textElements(before), Loud.textElements(snap.els)).totalChanges > 0
             }
             toastLines = collectSystemToasts(System.currentTimeMillis())
             loudReasons(
