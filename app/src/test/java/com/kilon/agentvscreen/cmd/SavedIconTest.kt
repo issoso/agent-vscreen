@@ -88,6 +88,16 @@ class SavedIconTest {
         }
     }
 
+    @Test fun `an icon that is not in the middle of its row is found too`() {
+        val start = page(0)
+        fun low(p: Page) = Page(p.frame, p.els.map { it.copy(box = Rect(it.box.left, it.box.top - 40, it.box.right, it.box.bottom)) })
+        (0..7).forEach { keep(names[it], low(start), iconBox(it, 0)) }
+        for (by in listOf(0, 157, 501)) for (i in 4..7) {
+            val hit = find(names[i], low(page(by)))
+            assertTrue("${names[i]} at $by: $hit", hit is IconHit.At && IconLook.samePlace(hit.box, iconBox(i, by)))
+        }
+    }
+
     @Test fun `without words to go by a lookalike is never taken for it`() {
         val start = page(0)
         fun bare(p: Page) = Page(p.frame, emptyList())

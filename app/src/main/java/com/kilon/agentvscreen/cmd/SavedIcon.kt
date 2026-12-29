@@ -74,9 +74,12 @@ internal object SavedIcon {
     internal fun keyOf(text: String): String? = text.split(" · ", "\n").map { it.trim() }
         .firstOrNull { t -> t.length >= 2 && t.any { it.isLetter() } && !VScreenGame.isValue(t) }?.take(40)
 
-    private fun says(el: El, key: String): Boolean {
-        val k = VScreenOcr.norm(key)
-        return k.isNotEmpty() && el.kind == ElKind.TEXT && !el.editable && el.text.split(" · ", "\n").any { VScreenOcr.norm(it.trim().take(40)) == k }
+    /** The words of a page's elements, taken apart once however many icons are looked for. */
+    class Said(els: List<El>) {
+        private val parts: List<Pair<El, List<String>>> by lazy {
+            els.filter { it.kind == ElKind.TEXT && !it.editable }.map { e -> e to e.text.split(" · ", "\n").map { VScreenOcr.norm(it.trim().take(40)) } }
+        }
+        fun rows(key: String): List<El> { val k = VScreenOcr.norm(key); return if (k.isEmpty()) emptyList() else parts.filter { k in it.second }.map { it.first } }
     }
 
     /**
@@ -136,7 +139,7 @@ internal object SavedIcon {
      * do not settle it. [byId]: the app's own id is enough when the page is the same (a tap; not a condition, which
      * may be about how the icon looks).
      */
-    fun find(m: VScreenMap.IconMark, look: IconLook, frame: Bitmap, els: List<El>, activity: String?, wide: Boolean, byId: Boolean = false): IconHit {
+    fun find(m: VScreenMap.IconMark, look: IconLook, frame: Bitmap, els: List<El>, activity: String?, wide: Boolean, byId: Boolean = false, said: Said = Said(els)): IconHit {
         val was = m.boxIn(frame.width, frame.height)
         fun moved(b: Rect) = abs(b.centerY() - was.centerY()) > frame.height / 50 || abs(b.centerX() - was.centerX()) > frame.width / 25
         fun wordsAt(b: Rect) = rowOf(els, b, frame.width, frame.height)?.el?.text
@@ -155,15 +158,17 @@ internal object SavedIcon {
                 (m.row == null || wordsAt(b)?.let { t -> VScreenOcr.norm(t).contains(VScreenOcr.norm(m.row)) } == true)) return at(b)
         }
         if (m.row != null) {
-            val rows = els.filter { says(it, m.row) && (!m.inRow || was.centerX() in it.box.left..it.box.right) }
+            val rows = said.rows(m.row).filter { !m.inRow || was.centerX() in it.box.left..it.box.right }
             val hits = same(rows.mapNotNull { e ->
                 val x = maxOf(8, was.width() / 3)
                 val ys = if (m.inRow) (e.box.top - was.height() / 4)..(e.box.bottom - was.height() * 3 / 4) else (e.box.centerY() - was.height())..e.box.centerY()
-                look.bestIn(frame, Rect(was.left - x, ys.first, was.left + x, maxOf(ys.first, ys.last)))
+                look.bestIn(frame, Rect(was.left - x, ys.first, was.left + x, maxOf(ys.first, ys.last)), guess = was.left to e.box.centerY() - was.height() / 2)
             })
             if (hits.size == 1) return at(hits[0].box)
             if (hits.size > 1) return IconHit.Unsure(hits.map { IconHit.Place(it.box, wordsAt(it.box)) }, IconHit.Why.SEVERAL)
             if (rows.isNotEmpty()) return IconHit.None(here = true)
+            // For the list that is all there is to say; whoever asks for it by name is told more.
+            if (!wide) return IconHit.None()
             // Its words are gone. The same picture where it was: the row went away and another took its place, or the
             // words beside a fixed button changed. Only a look at the screen can tell.
             val there = look.bestIn(frame, Rect(was.left - 8, was.top - 8, was.left + 8, was.top + 8))
@@ -193,11 +198,12 @@ internal object SavedIcon {
         val marks = pkg?.let { VScreenMap.icons(it) }.orEmpty().filter { it.onPage(activity) }
         if (marks.isEmpty()) return els
         val wide = drawn(els)
+        val said = Said(els)
         val names = HashMap<El, String>()
         val more = ArrayList<El>()
         for (m in marks) {
             val look = lookOf(pkg!!, m, frame.width, frame.height) ?: continue
-            val hit = find(m, look, frame, els, activity, wide) as? IconHit.At ?: continue
+            val hit = find(m, look, frame, els, activity, wide, said = said) as? IconHit.At ?: continue
             val name = m.name + m.note.let { if (it.isBlank()) "" else "(${it.take(24)})" }
             val e = hit.el
             if (e != null) names[e] = names[e]?.let { "$it icon:$name" } ?: name

@@ -13,7 +13,7 @@ import kotlin.math.sqrt
  *
  * Icons of one app are alike (the same ring, the same ground, another glyph). On a settings page the best WRONG row
  * scored 0.97 and the right one 0.99 and up, wherever the page was scrolled to. So [SAME] is strict, there is no
- * shortcut at the place the icon was saved at, and whoever asks learns about every place that looks the same: a
+ * shortcut at the place the icon was SAVED at, and whoever asks learns about every place that looks the same: a
  * picture alone does not say which of two rows is meant.
  *
  * The score is a correlation over all three colour channels with one mean, so colour counts. Cells are area averages
@@ -52,22 +52,29 @@ internal class IconLook private constructor(
         }
     }
 
-    private val ex = IntArray(fine.cols + 1) { (it * w.toFloat() / fine.cols).roundToInt() }
-    private val ey = IntArray(fine.rows + 1) { (it * h.toFloat() / fine.rows).roundToInt() }
-
-    /** How much the box at ([x], [y]) of [s] looks like this icon, 0..1. */
-    private fun scoreAt(s: Sums, x: Int, y: Int, buf: FloatArray): Double {
-        var k = 0
-        for (j in 0 until fine.rows) for (i in 0 until fine.cols) for (ch in 0..2)
-            buf[k++] = s.mean(ch, x + ex[i], y + ey[j], x + ex[i + 1], y + ey[j + 1])
-        return compare(fine, buf)
+    /** The cells of one look laid on the frame: where each begins, in pixels from the corner. */
+    private inner class Grid(val t: Cells) {
+        private val ex = IntArray(t.cols + 1) { (it * w.toFloat() / t.cols).roundToInt() }
+        private val ey = IntArray(t.rows + 1) { (it * h.toFloat() / t.rows).roundToInt() }
+        private val buf = FloatArray(t.v.size)
+        /** How much the box at ([x], [y]) of [s] looks like this icon, 0..1. */
+        fun score(s: Sums, x: Int, y: Int): Double {
+            var k = 0
+            for (j in 0 until t.rows) for (i in 0 until t.cols) for (ch in 0..2)
+                buf[k++] = s.mean(ch, x + ex[i], y + ey[j], x + ex[i + 1], y + ey[j + 1])
+            return compare(t, buf)
+        }
     }
 
     /** A hit: where, and how alike (0..1). */
     class Hit(val box: Rect, val score: Double)
 
-    /** The best place whose top left corner lies in [corners] (frame pixels), whatever its score; null when none fits. */
-    fun bestIn(frame: Bitmap, corners: Rect): Hit? {
+    /**
+     * The best place whose top left corner lies in [corners] (frame pixels), whatever its score; null when none fits.
+     * Whoever asks knows about where it should be ([guess], else the middle): that place is tried first, and only when
+     * it is not there are the rest compared, roughly and then closely at the best few.
+     */
+    fun bestIn(frame: Bitmap, corners: Rect, guess: Pair<Int, Int>? = null): Hit? {
         val x0 = max(0, corners.left); val y0 = max(0, corners.top)
         val x1 = min(frame.width - w, corners.right); val y1 = min(frame.height - h, corners.bottom)
         if (x1 < x0 || y1 < y0) return null
@@ -75,34 +82,38 @@ internal class IconLook private constructor(
         val px = IntArray(aw * ah)
         frame.getPixels(px, 0, aw, x0, y0, aw, ah)
         val s = Sums(x0, y0, aw, ah, px)
-        val buf = FloatArray(fine.v.size)
+        val near = Grid(fine)
+        val xs = x1 - x0; val ys = y1 - y0
         var bx = 0; var by = 0; var best = -1.0
-        fun look(x: Int, y: Int) { val v = scoreAt(s, x, y, buf); if (v > best) { best = v; bx = x; by = y } }
-        // Coarse steps of about one cell, then closer and closer around the best.
-        var step = max(1, max(w, h) / GRID)
-        var y = 0
-        while (true) {
-            var x = 0
-            while (true) { look(x, y); if (x == x1 - x0) break; x = min(x + step, x1 - x0) }
-            if (y == y1 - y0) break
-            y = min(y + step, y1 - y0)
-        }
-        while (step > 1) {
-            step = (step + 1) / 2
-            val cx = bx; val cy = by
-            for (dy in -1..1) for (dx in -1..1) if (dx != 0 || dy != 0) {
-                val nx = cx + dx * step; val ny = cy + dy * step
-                if (nx in 0..(x1 - x0) && ny in 0..(y1 - y0)) look(nx, ny)
+        /** Up the hill from ([x], [y]), in steps of 4, 2 and 1 pixels. */
+        fun climb(x: Int, y: Int) {
+            var cx = x; var cy = y; var top = near.score(s, x, y)
+            for (step in intArrayOf(4, 2, 1)) while (true) {
+                val fx = cx; val fy = cy
+                for (d in AROUND) {
+                    val nx = fx + d[0] * step; val ny = fy + d[1] * step
+                    if (nx !in 0..xs || ny !in 0..ys) continue
+                    val v = near.score(s, nx, ny)
+                    if (v > top) { top = v; cx = nx; cy = ny }
+                }
+                if (cx == fx && cy == fy) break
             }
+            if (top > best) { best = top; bx = cx; by = cy }
         }
-        // One pixel up or down the hill until nothing near is better.
-        while (true) {
-            val cx = bx; val cy = by
-            for (dy in -1..1) for (dx in -1..1) if (dx != 0 || dy != 0) {
-                val nx = cx + dx; val ny = cy + dy
-                if (nx in 0..(x1 - x0) && ny in 0..(y1 - y0)) look(nx, ny)
+        climb(((guess?.first ?: (x0 + xs / 2)) - x0).coerceIn(0, xs), ((guess?.second ?: (y0 + ys / 2)) - y0).coerceIn(0, ys))
+        if (best < SAME && (xs > 8 || ys > 8)) {
+            val far = Grid(coarse)
+            val step = max(2, max(w / coarse.cols, h / coarse.rows) / 2)
+            val nx = xs / step + 1; val ny = ys / step + 1
+            val rough = DoubleArray(nx * ny) { far.score(s, it % nx * step, it / nx * step) }
+            var tried = 0
+            for (i in rough.indices.sortedByDescending { rough[it] }) {
+                val x = i % nx; val y = i / nx
+                // Only the tops: a point beside a better one leads up the same hill.
+                if ((-1..1).any { dy -> (-1..1).any { dx -> x + dx in 0 until nx && y + dy in 0 until ny && rough[(y + dy) * nx + x + dx] > rough[i] } }) continue
+                climb(x * step, y * step)
+                if (best >= SAME || ++tried >= 3) break
             }
-            if (cx == bx && cy == by) break
         }
         return Hit(Rect(x0 + bx, y0 + by, x0 + bx + w, y0 + by + h), best.coerceAtLeast(0.0))
     }
@@ -145,6 +156,7 @@ internal class IconLook private constructor(
     }
 
     companion object {
+        private val AROUND = arrayOf(intArrayOf(-1, 0), intArrayOf(1, 0), intArrayOf(0, -1), intArrayOf(0, 1), intArrayOf(-1, -1), intArrayOf(1, 1), intArrayOf(-1, 1), intArrayOf(1, -1))
         /** At least this alike to be called the same icon. Measured: right 0.99+, the best wrong one 0.97. */
         const val SAME = 0.985
         /** Two places this close in score cannot be told apart by the picture. */
