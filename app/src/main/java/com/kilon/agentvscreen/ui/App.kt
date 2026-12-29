@@ -609,11 +609,6 @@ fun MiuixLazyPage(
     back: Boolean = true,
     bottom: Dp = 0.dp,
     actions: @Composable RowScope.() -> Unit = {},
-    /**
-     * 2.0.4-beta3 (rainbow: the records page's agent picker floated above its title): a control that belongs to the
-     * title, such as a filter. It sits at the end of the large title's line and moves into the bar once that folds.
-     */
-    titleEnd: (@Composable () -> Unit)? = null,
     floatingActionButton: @Composable () -> Unit = {},
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
@@ -632,8 +627,7 @@ fun MiuixLazyPage(
                     if (back) IconButton(onClick = { nav.back() }, modifier = Modifier.padding(start = 16.dp)) { Icon(MiuixIcons.Back, tr(S.app_back)) }
                 }
                 val barColor = if (blurNow) Color.Transparent else surface
-                if (titleEnd != null) TaskTitleBar(title, "", bar, barColor, navigation, actions, titleEnd)
-                else TopAppBar(title = title, scrollBehavior = bar, color = barColor, navigationIcon = navigation, actions = actions)
+                TopAppBar(title = title, scrollBehavior = bar, color = barColor, navigationIcon = navigation, actions = actions)
             }
         },
         floatingActionButton = floatingActionButton,
@@ -720,7 +714,6 @@ internal fun TaskTitleBar(
     color: Color,
     navigation: @Composable () -> Unit,
     actions: @Composable RowScope.() -> Unit,
-    titleEnd: (@Composable () -> Unit)? = null,
 ) {
     val state = scrollBehavior.state
     val collapsed by remember(state) { androidx.compose.runtime.derivedStateOf { state.collapsedFraction >= 0.5f } }
@@ -728,14 +721,24 @@ internal fun TaskTitleBar(
     val styles = MiuixTheme.textStyles
     Column(Modifier.fillMaxWidth().background(color)
         .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
-        Row(Modifier.fillMaxWidth().height(TopAppBarDefaults.CollapsedHeight), verticalAlignment = Alignment.CenterVertically) {
-            navigation()
-            Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+        // The folded title is in the middle of the screen, not of what the buttons leave; a long one gives way to them.
+        androidx.compose.ui.layout.Layout(content = {
+            Box { navigation() }
+            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+            Box(Modifier.padding(horizontal = 8.dp)) {
                 if (collapsed) Text(title, modifier = Modifier.scrollIfLong(), maxLines = 1, softWrap = false,
                     fontSize = styles.title3.fontSize, color = colors.onSurface, fontWeight = FontWeight.Medium)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, content = actions)
-            if (titleEnd != null && collapsed) Box(Modifier.padding(end = Edge.text)) { titleEnd() }
+        }, modifier = Modifier.fillMaxWidth().height(TopAppBarDefaults.CollapsedHeight)) { parts, c ->
+            val free = c.copy(minWidth = 0, minHeight = 0)
+            val start = parts[0].measure(free); val end = parts[1].measure(free)
+            val mid = parts[2].measure(free.copy(maxWidth = (c.maxWidth - start.width - end.width).coerceAtLeast(0)))
+            layout(c.maxWidth, c.maxHeight) {
+                fun y(h: Int) = (c.maxHeight - h) / 2
+                start.placeRelative(0, y(start.height))
+                end.placeRelative(c.maxWidth - end.width, y(end.height))
+                mid.placeRelative(((c.maxWidth - mid.width) / 2).coerceIn(start.width, maxOf(start.width, c.maxWidth - end.width - mid.width)), y(mid.height))
+            }
         }
         // Keep the large slot measured while collapsed so it can expand again. Only the active title animates.
         Column(Modifier.fillMaxWidth().clipToBounds().layout { measurable, constraints ->
@@ -749,17 +752,14 @@ internal fun TaskTitleBar(
         }.padding(horizontal = TopAppBarDefaults.TitlePadding).padding(bottom =
             if (subtitle.isEmpty()) TopAppBarDefaults.LargeTitleBottomPadding else TopAppBarDefaults.SubtitleBottomPadding)) {
             // Keep the same line height when hidden; empty "" drops CJK fallback font metrics and shrinks heightOffsetLimit.
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    title,
-                    modifier = Modifier.weight(1f).then(if (collapsed) Modifier.clearAndSetSemantics {} else Modifier.scrollIfLong()),
-                    color = if (collapsed) Color.Transparent else colors.onSurface,
-                    fontSize = styles.title1.fontSize,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-                if (titleEnd != null && !collapsed) Box(Modifier.padding(start = 12.dp)) { titleEnd() }
-            }
+            Text(
+                title,
+                modifier = Modifier.fillMaxWidth().then(if (collapsed) Modifier.clearAndSetSemantics {} else Modifier.scrollIfLong()),
+                color = if (collapsed) Color.Transparent else colors.onSurface,
+                fontSize = styles.title1.fontSize,
+                maxLines = 1,
+                softWrap = false,
+            )
             if (subtitle.isNotEmpty()) Text(subtitle, color = colors.onSurfaceVariantSummary, style = styles.body2)
         }
     }

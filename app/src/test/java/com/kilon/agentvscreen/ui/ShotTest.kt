@@ -428,6 +428,37 @@ class RequestCardShotTest {
     }
 }
 
+/** The records page with two agents, at the top and scrolled: the title stays in the middle (only when AVS_SHOTS is set). */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = android.app.Application::class, qualifiers = "w411dp-h891dp-xxhdpi")
+class RecordsShotTest {
+    @Test fun records() {
+        val out = System.getenv("AVS_SHOTS") ?: return
+        animateLook = false; Glass.blurOk = false
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        com.kilon.agentvscreen.I18n.choice = com.kilon.agentvscreen.I18n.Lang.ZH
+        val a = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup().get()
+        com.kilon.agentvscreen.host.AppLogger.init(app); com.kilon.agentvscreen.api.ApiConfig.init(app); com.kilon.agentvscreen.api.Tokens.init(app)
+        com.kilon.agentvscreen.host.Audit.init(app)
+        val (t, _) = com.kilon.agentvscreen.api.Tokens.create("Codex", "system")
+        repeat(14) { com.kilon.agentvscreen.host.Audit.consent("t", if (it % 3 == 0) "${t.id}.default" else "default", "打开设置里的第 ${it + 1} 项", "allowed") }
+        val host = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(AppHost::class.java)) { _, _, _ -> null } as AppHost
+        a.setContent { AvsTheme {
+            val stack = top.yukonga.miuix.kmp.nav.core.rememberNavBackStack<Route>(Route.Main)
+            androidx.compose.runtime.CompositionLocalProvider(LocalHost provides host, LocalNav provides Nav(stack) {}, LocalApp provides androidx.compose.runtime.remember { AppState() }) { RecordsTab(80.dp) }
+        } }
+        val v = a.window.decorView; val d = a.resources.displayMetrics.density
+        fun shoot(n: String) { repeat(30) { ShadowLooper.idleMainLooper(); Thread.sleep(30) }
+            val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(b)); FileOutputStream(File(out, "$n.png")).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        shoot("records-top")
+        val t0 = android.os.SystemClock.uptimeMillis()
+        fun touch(op: Int, y: Float, dt: Long) { v.dispatchTouchEvent(android.view.MotionEvent.obtain(t0, t0 + dt, op, 200 * d, y * d, 0)); ShadowLooper.idleMainLooper() }
+        touch(android.view.MotionEvent.ACTION_DOWN, 700f, 0); for (k in 1..20) touch(android.view.MotionEvent.ACTION_MOVE, 700f - k * 20, k * 16L); touch(android.view.MotionEvent.ACTION_UP, 300f, 700)
+        shoot("records-folded")
+    }
+}
+
 /** One app's kept things with icons, and the dialog that names one (only when AVS_SHOTS is set). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

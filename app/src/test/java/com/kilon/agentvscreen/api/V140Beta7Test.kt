@@ -16,6 +16,7 @@ class V140Beta7Test {
     private val ctx: Context get() = RuntimeEnvironment.getApplication()
 
     @Test fun sessionNamesItsAgent() {
+        ApiConfig.init(ctx)
         Tokens.init(ctx)
         val (t, _) = Tokens.create("cloud", "system")
         assertEquals(t.id, Agents.ofSession("${t.id}.default"))

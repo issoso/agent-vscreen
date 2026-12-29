@@ -58,6 +58,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.kilon.agentvscreen.host.DiagTriage
 import com.kilon.agentvscreen.host.Feedback
@@ -185,19 +186,21 @@ fun RecordsTab(bottom: Dp) {
         past.forEach { l -> val header = dayOf(l.at); if (header != label) { label = header; rows += header }; rows += l }
         rows
     }
+    // Whose records: at the end of the first heading, where it scrolls away with the list and leaves the page's title
+    // in the middle like every other page's.
+    val whose: (@Composable () -> Unit)? = if (whoList.size < 2) null else { {
+        val tint = if (who != null) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary
+        Row(Modifier.padding(end = Edge.text - 8.dp).clip(RoundedCornerShape(50)).clickable { picking = true }.padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(who?.let { com.kilon.agentvscreen.api.Agents.name(it) } ?: tr(S.records_every_agent), fontSize = 13.sp, color = tint, maxLines = 1, softWrap = false,
+                modifier = Modifier.widthIn(max = 200.dp).scrollIfLong())
+            Icon(androidx.compose.material.icons.Icons.Outlined.ArrowDropDown, null, tint = tint, modifier = Modifier.size(20.dp))
+        }
+    } }
     MiuixLazyPage(
         tr(S.app_records),
         back = false,
         bottom = bottom,
-        titleEnd = if (whoList.size < 2 || filter == Filter.LESSONS || filter == Filter.PLANS) null else { {
-            Row(Modifier.clip(RoundedCornerShape(50)).background(if (who != null) MiuixTheme.colorScheme.primary.copy(alpha = 0.14f) else MiuixTheme.colorScheme.surfaceContainer)
-                .clickable { picking = true }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(who?.let { com.kilon.agentvscreen.api.Agents.name(it) } ?: tr(S.records_every_agent), fontSize = 13.sp,
-                    color = if (who != null) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface, maxLines = 1, softWrap = false,
-                    modifier = Modifier.widthIn(max = 200.dp).scrollIfLong())
-                Text(" ▾", fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            }
-        } },
         floatingActionButton = {
             if (filter == Filter.LESSONS) {
                 KeptImportFab(
@@ -219,6 +222,7 @@ fun RecordsTab(bottom: Dp) {
             Filter.PLANS -> item(key = "plans") { Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { Plans() } }
             Filter.LESSONS -> item(key = "lessons") { Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { LessonsList(app.tick) } }
             else -> {
+                if (shown.isEmpty() && whose != null) item(key = "whose") { Heading("", whose) }
                 if (shown.isEmpty()) item(key = "empty") {
                     Column(Modifier.padding(horizontal = 12.dp)) {
                         if (filter == Filter.ASKS) EmptyState(androidx.compose.material.icons.Icons.Outlined.QuestionAnswer, tr(S.records_no_questions_yet),
@@ -228,7 +232,7 @@ fun RecordsTab(bottom: Dp) {
                     }
                 }
                 if (now.isNotEmpty()) {
-                    item(key = "now") { SmallTitle(tr(S.records_under_way)) }
+                    item(key = "now") { Heading(tr(S.records_under_way), whose) }
                     items(now.size, key = { i -> "now:" + lineKey(now[i]) }) { i -> val l = now[i] as Line.T
                         Box(Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) { TaskCard(l.t) { nav.go(Route.Task(l.t.id)) } } }
                 }
@@ -236,7 +240,7 @@ fun RecordsTab(bottom: Dp) {
                 val rows = pastRows
                 items(rows.size, key = { i -> rows[i].let { r -> if (r is String) "day:$r" else lineKey(r as Line) } }) { i ->
                     when (val r = rows[i]) {
-                        is String -> SmallTitle(r)
+                        is String -> Heading(r, whose.takeIf { i == 0 && now.isEmpty() })
                         is Line.T -> Box(Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) { TaskCard(r.t) { nav.go(Route.Task(r.t.id)) } }
                         is Line.A -> Box(Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) {
                             val a = r.answer
@@ -257,6 +261,13 @@ fun RecordsTab(bottom: Dp) {
             }
         }
     }, confirmButton = {}, dismissButton = {})
+}
+
+/** A heading of the list, with a control at its end when it is the first one. */
+@Composable
+private fun Heading(text: String, end: (@Composable () -> Unit)?) {
+    if (end == null) SmallTitle(text)
+    else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) { SmallTitle(text, Modifier.weight(1f)); end() }
 }
 
 private fun lineKey(l: Line): String = when (l) { is Line.T -> "t:" + l.t.id; is Line.A -> "a:" + l.at + ":" + l.occurrence }
