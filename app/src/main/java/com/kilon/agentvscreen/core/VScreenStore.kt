@@ -29,6 +29,7 @@ internal object VScreenStore {
     private const val K_IDLE_SAVE = "idle_power_save"
     private const val K_KEEP_SCREEN_ON = "keep_screen_on"
     private const val K_PHONE_SCREEN_MODE = "phone_screen_mode"
+    private const val K_READING_PACE = "reading_pace"
 
     enum class PhoneScreenMode(val key: String) {
         ALLOW_SLEEP("allow_sleep"),
@@ -66,6 +67,10 @@ internal object VScreenStore {
     private val _phoneScreenMode = MutableStateFlow(PhoneScreenMode.ALLOW_SLEEP)
     val phoneScreenMode: StateFlow<PhoneScreenMode> = _phoneScreenMode.asStateFlow()
 
+    /** How eagerly the words of a changing picture are read. */
+    private val _readingPace = MutableStateFlow(ReadingPace.Mode.AUTO)
+    val readingPace: StateFlow<ReadingPace.Mode> = _readingPace.asStateFlow()
+
     /** Compatibility flag derived from [phoneScreenMode] (`mode != ALLOW_SLEEP`). */
     val keepScreenOnEnabled: Boolean get() = _phoneScreenMode.value != PhoneScreenMode.ALLOW_SLEEP
 
@@ -78,6 +83,7 @@ internal object VScreenStore {
             o.keys().asSequence().mapNotNull { k -> Rule.of(o.optString(k))?.let { k to it } }.toMap()
         }.getOrDefault(emptyMap())
         _idlePowerSave.value = prefs.getBoolean(K_IDLE_SAVE, true)
+        _readingPace.value = ReadingPace.Mode.of(prefs.getString(K_READING_PACE, null))
         loadAndMigratePhoneScreenMode(prefs)
     }
 
@@ -113,6 +119,12 @@ internal object VScreenStore {
         if (!ready()) return
         _idlePowerSave.value = on
         prefs.edit().putBoolean(K_IDLE_SAVE, on).apply()
+    }
+
+    fun setReadingPace(mode: ReadingPace.Mode) {
+        _readingPace.value = mode
+        if (!ready()) return
+        prefs.edit().putString(K_READING_PACE, mode.key).apply()
     }
 
     fun setPhoneScreenMode(mode: PhoneScreenMode) {

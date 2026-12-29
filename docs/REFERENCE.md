@@ -51,7 +51,7 @@ e.g. act "tap Search; type headphones; key enter until text:All"
 - `--stop <condition>` watched for the whole stretch; when met it stops and skips the rest
 - `--on <cond => step>` short-range rule for this act only (1–3 rules, never persisted): when cond holds, run one step (tap / key back / scroll / wait duration only; optional x1–x3, default x1; cond cannot be stable / still; text: / gone: requires 2 consecutive independent readings with 500ms cooldown; rules never auto-confirm payments or ask-every-time apps)
 - `--hold` pause and verify the virtual screen's foreground app before sending the reply, resuming before the next command (max 120s, Android 14+ only; set default with note hold on). Note: starting on Android 15, pausing an actively refreshing app may cause the system to kill it; pausing only stops frame-timed apps (wall-clock apps skip ahead on resume) and active network connections may time out
-- `--watch <duration>` keep looking this long after the steps (moving pictures)
+- `--watch <duration>` keep looking this long after the steps (moving pictures); words are read as they change, not once the picture rests
 - `--fast` skip settle waits only between actions (games, rapid taps); the last step and each repeat iteration's until / settle wait still run
 - `--bare` this stretch skips the before/after steps kept for this app
 - `--human` human pacing: a random 0.2–2.6 s pause before each action, taps slightly off-centre inside the element, varied hold and swipe lengths, typing 1–3 characters at a time (for apps sensitive to machine timing; conditions are unchanged). To keep it on: note human on

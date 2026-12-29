@@ -189,6 +189,7 @@ internal fun diagReport(context: android.content.Context, request: DiagRequest =
         out += DiagSection("recognition", "recognition", buildString {
             appendLine("detector: $detector")
             appendLine("onnx: ${com.kilon.agentvscreen.core.OnnxRuntime.summary(context)}")
+            appendLine("reading pace: ${com.kilon.agentvscreen.core.VScreenStore.readingPace.value.key}")
             appendLine(tr(S.vscreen_diag_text_recognition_self_test_a) + ":")
             appendLine(ocr.prependIndent("  "))
             appendLine(tr(S.vscreen_diag_recent_onnx_inferences_up_to) + ":")

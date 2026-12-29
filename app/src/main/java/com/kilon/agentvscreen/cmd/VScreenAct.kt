@@ -962,6 +962,11 @@ internal fun VScreenOffloadHandler.runSegment(
     BackgroundOperation.takeWakeNote(d.displayId)?.let { notes.add("SCREEN_RESUMED", it) }
     VScreenAwake.kick("act")
     VScreenPerception.ensure(d)
+    VScreenPerception.need(d.displayId, when {
+        o.watchMs != null -> com.kilon.agentvscreen.core.ReadingPace.Need.WATCHING
+        o.fast -> com.kilon.agentvscreen.core.ReadingPace.Need.RAPID
+        else -> com.kilon.agentvscreen.core.ReadingPace.Need.PLAIN
+    })
     val startPkg = runCatching { VScreenShell.topPackage(d.displayId) }.getOrNull()
     val claimedWindows = ArrayList<LongRange>()
     val rulesFired = ArrayList<RuleFired>()

@@ -84,7 +84,7 @@ internal fun VScreenOffloadHandler.doLaunch(sid: String, pkg: String, orient: Bo
             else -> tr(S.vscreen_open_commands_open, pkg)
         }
         VScreenPerception.ensure(d)
-        VScreenPerception.noteLaunch(d.displayId)
+        VScreenPerception.noteLaunch(d.displayId, pkg)
         // Wait for a still, non-blank picture (at most 10 s): facts, not a readiness verdict.
         val t0 = SystemClock.elapsedRealtime()
         val p = Probe(this, d, listOf(Cond("stable", CondKind.STABLE)))
@@ -157,7 +157,7 @@ internal fun VScreenOffloadHandler.openNow(sid: String, pkg: String, strayed: ()
         if (!r.ok) throw ActionError(r.code, r.message)
         com.kilon.agentvscreen.core.InputReach.forgetScreenOk(it.displayId)
         VScreenPerception.ensure(it)
-        VScreenPerception.noteLaunch(it.displayId)
+        VScreenPerception.noteLaunch(it.displayId, pkg)
     }
     Thread({
         com.kilon.agentvscreen.host.quiet("opened") {

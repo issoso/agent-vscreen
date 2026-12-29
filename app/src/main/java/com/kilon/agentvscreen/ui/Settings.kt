@@ -303,6 +303,14 @@ fun SettingsTab(bottom: Dp) {
                 title = tr(S.settings_accurate_text_recognition),
                 startAction = { SettingsIconBadge(Icons.Outlined.DocumentScanner) },
             )
+            val pace by com.kilon.agentvscreen.core.VScreenStore.readingPace.collectAsState()
+            OverlayDropdownPreference(
+                items = listOf(tr(S.settings_reading_auto), tr(S.settings_reading_often), tr(S.settings_reading_sparing)),
+                selectedIndex = pace.ordinal,
+                title = tr(S.settings_reading_pace),
+                startAction = { SettingsIconBadge(Icons.Outlined.Speed) },
+                onSelectedIndexChange = { i -> com.kilon.agentvscreen.core.VScreenStore.setReadingPace(com.kilon.agentvscreen.core.ReadingPace.Mode.entries[i]) },
+            )
             DetectorPreference()
             SwitchPreference(
                 checked = s.recording,

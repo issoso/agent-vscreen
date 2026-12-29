@@ -70,6 +70,9 @@ object VScreenPerception {
         /** 1.3: which cells keep moving on their own (video, carousel); fed with every frame. */
         @Volatile var motion: MotionTrack? = null
         var prevTiny: android.graphics.Bitmap? = null
+        /** Is the picture at rest, and is it worth waiting until it is. */
+        val pace = ReadingPace()
+        @Volatile var need = ReadingPace.Need.PLAIN
         val lock = Object()
         var thread: Thread? = null
     }
@@ -363,9 +366,18 @@ object VScreenPerception {
     fun noteAction(displayId: Int, spanMs: Long = 0L) { val now = SystemClock.elapsedRealtime(); watcher(displayId)?.motion?.action(now - spanMs, now) }
 
     /** Opening a page on a reused display must not inherit the previous page's motion mask. */
-    fun noteLaunch(displayId: Int) {
-        watcher(displayId)?.motion?.apply { clear(); action(SystemClock.elapsedRealtime()) }
+    fun noteLaunch(displayId: Int, app: String) {
+        val w = watcher(displayId) ?: return
+        w.motion?.apply { clear(); action(SystemClock.elapsedRealtime()) }
+        w.pace.open(SystemClock.elapsedRealtime(), app)
     }
+
+    /** What the command now starting on [displayId] says about how closely to look; it holds until the next one. */
+    internal fun need(displayId: Int, need: ReadingPace.Need) { watcher(displayId)?.need = need }
+
+    /** The picture has been changing by itself for so long that reading it once more finds it no calmer. */
+    internal fun restless(displayId: Int): Boolean = VScreenStore.readingPace.value != ReadingPace.Mode.OFTEN &&
+        (watcher(displayId)?.pace?.restlessMs(SystemClock.elapsedRealtime()) ?: 0L) >= ReadingPace.LONGEST_MS
 
     fun mask(displayId: Int, minSpanMs: Long = MotionTrack.MIN_SPAN_MS): Mask? = watcher(displayId)?.let { w ->
         val m = w.motion ?: return null
@@ -455,7 +467,9 @@ object VScreenPerception {
             // 1.2: frame-driven. The loop sleeps until the picture changes (or someone asks for a reading, or the
             // heartbeat is due) instead of waking 5 times a second whatever the screen does.
             var slept = 0L
-            while (w.running && !w.forceOcr && !d.colorFastMode && slept < HEARTBEAT_MS && !d.awaitNewFrame(seen, MIN_GAP_MS)) slept += MIN_GAP_MS
+            // A reading held back starts as soon as the picture rests, not at the next heartbeat.
+            val nap = if (changedSinceOcr) ReadingPace.CALM_MS else HEARTBEAT_MS
+            while (w.running && !w.forceOcr && !d.colorFastMode && slept < nap && !d.awaitNewFrame(seen, MIN_GAP_MS)) slept += MIN_GAP_MS
             seen = d.version
             if (d.colorFastMode) continue
             val fv = d.latestWithVersion()
@@ -476,14 +490,23 @@ object VScreenPerception {
             if (fv.second != lastVersion) {
                 changedSinceOcr = fv.second != w.readingVersion; lastVersion = fv.second
                 // 1.3: what changed since the last frame, cell by cell, for the moving-area track.
+                var clear = false
                 runCatching {
                     val tiny = small(fv.first, 160)
                     val rows = VScreenActivity.rowsFor(tiny.width, tiny.height)
                     val mt = w.motion?.takeIf { it.rows == rows } ?: MotionTrack(VScreenActivity.COLS, rows).also { w.motion = it }
-                    VScreenActivity.cells(w.prevTiny, tiny, VScreenActivity.COLS, rows)?.let { mt.feed(now, it) }
+                    VScreenActivity.cells(w.prevTiny, tiny, VScreenActivity.COLS, rows)?.let {
+                        mt.feed(now, it)
+                        clear = VScreenActivity.share(it) >= VScreenActivity.CLEAR_CHANGE_SHARE &&
+                            VScreenActivity.share(mask(d.displayId)?.minus(it) ?: it) >= VScreenActivity.CLEAR_CHANGE_SHARE
+                    }
                     w.prevTiny?.recycle(); w.prevTiny = tiny
                 }
-            } else w.motion?.let { it.feed(now, BooleanArray(it.cols * it.rows)) }
+                w.pace.see(now, clear, pkg)
+            } else {
+                w.motion?.let { it.feed(now, BooleanArray(it.cols * it.rows)) }
+                w.pace.see(now, false, pkg)
+            }
             val uniform = VScreenActivity.uniform(fv.first)
             if (uniform) { if (w.blankSince == 0L) w.blankSince = now } else w.blankSince = 0L
             probeBlankHealth(w, now, uniform, pkg)
@@ -492,8 +515,13 @@ object VScreenPerception {
             val baseGap = maxOf(1_000L, w.ocrMs * 2)
             // A screen that settled ends an animation streak; one that keeps changing backs off while no command runs.
             if (!changedSinceOcr && now - lastOcr >= baseGap) w.changeStreak = 0
-            val gap = backgroundOcrGap(baseGap, w.changeStreak, BackgroundOperation.commandsInFlight > 0)
-            if (!w.ocrRunning && !isOcrPaused(d.displayId) && (forced || (now - lastOcr >= gap && (changedSinceOcr || now - lastOcr >= 5_000L))) &&
+            val mode = VScreenStore.readingPace.value
+            val commandRunning = BackgroundOperation.commandsInFlight > 0
+            val gap = backgroundOcrGap(baseGap, w.changeStreak, commandRunning && mode != ReadingPace.Mode.SPARING)
+            // Nobody asked for this reading: it waits for the picture to rest, and for a reading that is running.
+            val later = !forced && changedSinceOcr && mode != ReadingPace.Mode.OFTEN && (VScreenPaddleOcr.busy() ||
+                w.pace.hold(now, mode, if (commandRunning) w.need else ReadingPace.Need.PLAIN, pkg))
+            if (!later && !w.ocrRunning && !isOcrPaused(d.displayId) && (forced || (now - lastOcr >= gap && (changedSinceOcr || now - lastOcr >= 5_000L))) &&
                 !VScreenRecorder.withheld(d.displayId)) {
                 w.changeStreak = if (!forced && changedSinceOcr) w.changeStreak + 1 else 0
                 // 2.0.4-beta5: no copy of its own. The display never recycles a frame it handed out (it only drops the

@@ -520,7 +520,8 @@ private val snapPool = java.util.concurrent.Executors.newCachedThreadPool { r ->
  *    used as is: no second OCR of an unchanged screen. Otherwise OCR runs once, on this frame, and the result is handed
  *    to the perception thread (it will not read the same picture again).
  *  - The accessibility walk and the foreground lookup run in parallel with the OCR.
- *  - If the picture changed while it was being read (a page still fading in), it is read once more.
+ *  - If the picture changed while it was being read (a page still fading in), it is read once more, unless it has been
+ *    changing by itself for seconds: the words and the picture of the reply are of one frame either way.
  */
 internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 100L, fields: Boolean = false): Snap {
     if (!fields) VScreenPerception.ensure(d)
@@ -571,7 +572,7 @@ internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 1
         if (attempt == 0 && fv != null && after != null && after.second != fv.second) {
             val same = if (fields) com.kilon.agentvscreen.core.Change.identical(fv.first, after.first)
                 else samePicture(fv.first, after.first, mask)
-            if (!same) { attempt++; continue }
+            if (!same && !VScreenPerception.restless(d.displayId)) { attempt++; continue }
         }
         if (!fields && fv != null && items != null && (after == null || after.second == fv.second || samePicture(fv.first, after.first, mask))) {
             VScreenPerception.confirmLatest(d.displayId)
