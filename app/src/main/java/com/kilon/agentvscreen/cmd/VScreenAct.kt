@@ -103,10 +103,9 @@ internal class Probe(
     private var appNow: List<String> = emptyList()
     private val wantsText = conds.any { it.kind == CondKind.TEXT || it.kind == CondKind.GONE }
     private val wantsIcon = conds.any { it.kind == CondKind.ICON || it.kind == CondKind.ICON_GONE }
-    private val iconCache = HashMap<String, Pair<com.kilon.agentvscreen.core.VScreenMap.IconMark, Bitmap>?>()
     private var iconPollAt = 0L
-    private var iconPkg: String? = null
-    private var iconPkgAt = 0L
+    private var iconPage: String? = null
+    private var iconPageAt = 0L
     private var actionAt = 0L
     private var changedAt = 0L
     private var calmAt = 0L
@@ -152,26 +151,22 @@ internal class Probe(
         prev?.recycle(); prev = null
         cropCache.values.forEach { it.first.recycle() }
         cropCache.clear()
-        iconCache.values.forEach { it?.second?.recycle() }
-        iconCache.clear()
         colorWatches.values.forEach { d.unwatchColor(it) }
     }
 
-    private fun matchSavedIcon(name: String, full: Bitmap?): Rect? {
+    /** Whether the saved icon [name] is on [full]; null = cannot be told (no such icon, no picture): neither there nor gone. */
+    private fun savedIcon(name: String, full: Bitmap?): IconHit? {
         if (full == null || full.isRecycled) return null
         val now = SystemClock.elapsedRealtime()
-        if (iconPkg == null || now - iconPkgAt >= 1_000L) {
-            iconPkg = runCatching { VScreenShell.topPackage(d.displayId) }.getOrNull()
-            iconPkgAt = now
+        if (iconPage == null || now - iconPageAt >= 1_000L) {
+            iconPage = runCatching { VScreenShell.topActivity(d.displayId) }.getOrNull()
+            iconPageAt = now
         }
-        val pkg = iconPkg ?: return null
-        val key = "$pkg::$name"
-        val loaded = iconCache.getOrPut(key) {
-            val mark = com.kilon.agentvscreen.core.VScreenMap.icon(pkg, name) ?: return@getOrPut null
-            val bmp = com.kilon.agentvscreen.core.VScreenMap.iconBitmap(pkg, mark.name) ?: return@getOrPut null
-            mark to bmp
-        } ?: return null
-        return com.kilon.agentvscreen.core.VScreenGame.matchIcon(loaded.second, loaded.first.permille(), full)?.first
+        val act = iconPage ?: return null
+        val pkg = act.substringBefore('/')
+        val mark = com.kilon.agentvscreen.core.VScreenMap.icon(pkg, name) ?: return null
+        val look = SavedIcon.lookOf(pkg, mark, full.width, full.height) ?: return null
+        return SavedIcon.find(mark, look, full, SavedIcon.elementsNow(d), act, wide = true)
     }
 
     /**
@@ -576,8 +571,8 @@ internal class Probe(
                 val hit: String? = when (c.kind) {
                     CondKind.TEXT -> if (!wordsOk) null else seen(c.text!!, c.area, full)?.let { tr(S.vscreen_act_saw, it) }
                     CondKind.GONE -> if (!wordsOk) null else if (gone(c.text!!, c.area, full)) tr(S.vscreen_act_is_gone_from_the_screen, c.text) else null
-                    CondKind.ICON -> if (!iconsOk) null else matchSavedIcon(c.text!!, full)?.let { b -> tr(S.vscreen_act_icon_found, c.text, b.centerX(), b.centerY()) }
-                    CondKind.ICON_GONE -> if (!iconsOk || full == null) null else if (matchSavedIcon(c.text!!, full) == null) tr(S.vscreen_act_icon_gone, c.text) else null
+                    CondKind.ICON -> if (!iconsOk) null else (savedIcon(c.text!!, full) as? IconHit.At)?.box?.let { b -> tr(S.vscreen_act_icon_found, c.text, b.centerX(), b.centerY()) }
+                    CondKind.ICON_GONE -> if (!iconsOk) null else if (savedIcon(c.text!!, full) is IconHit.None) tr(S.vscreen_act_icon_gone, c.text) else null
                     CondKind.CHANGE -> { val b = base; if (b != null && cur != null) diff(b, cur, c).takeIf { it >= Change.CHANGED }?.let { tr(S.vscreen_act_changed_of_sample_points_differ, where(c), (it * 100).roundToInt()) }
                         ?: smallChange(b, cur, c)?.let { r -> tr(S.vscreen_act_a_small_part_of_the, Report.box(r)) } else null }
                     CondKind.STILL -> {
@@ -1237,6 +1232,10 @@ internal fun VScreenOffloadHandler.runSegment(
             val filled = Steps.split(seg.steps).map { Teach.fill(it, params) }
             val missing = filled.flatMap { it.second }.distinct().sorted()
             if (missing.isNotEmpty()) throw StepRefused("INVALID_STEP", tr(S.vscreen_act_segment_takes_values_missing_use, name, missing.max(), missing.joinToString(" ") { "{$it}" }, (1..missing.max()).joinToString(" ") { "<$it>" }))
+            // Steps from another phone, or an icon deleted since: said before anything is tapped, not half way through.
+            app?.let { VScreenMap.missingIcons(it, seg.steps) }?.takeIf { it.isNotEmpty() }?.let { gone ->
+                throw StepRefused("NOT_FOUND", tr(S.vscreen_act_segment_needs_icons, name, gone.joinToString(" ") { "icon:$it" }))
+            }
             val inner = runCatching { filled.map { Steps.parse(it.first) } }.getOrElse { throw StepRefused("INVALID_STEP", tr(S.vscreen_act_the_steps_of_segment_can, name, it.message)) }
             put(StepOut(label, step.raw, "done", tr(S.vscreen_act_use, label, name, inner.size, com.kilon.agentvscreen.steps(inner.size))))
             if (fromN > inner.size) throw StepRefused("INVALID_STEP", tr(S.vscreen_act_segment_has_only_there_is, name, inner.size, fromN, com.kilon.agentvscreen.steps(inner.size)))
@@ -1960,6 +1959,16 @@ internal fun VScreenOffloadHandler.target(sid: String, d: VScreenDisplay, t: Ste
             ?: throw StepRefused("NOT_FOUND", tr(S.vscreen_act_no_element_list_yet_look))
         if (set.generation != d.generation) throw StepRefused("STALE_ELEMENT", tr(S.vscreen_act_is_from_the_previous_screen, t.n))
         val e = set.list.firstOrNull { it.n == t.n } ?: run {
+            // What the user boxed has a number too: it is that place while the picture there is still the one boxed.
+            SavedIcon.area(memoryOf(sid), t.n, d.generation, Clock.monoMs())?.draft?.let { a ->
+                val at = Rect(a.box.left - 8, a.box.top - 8, a.box.left + 8, a.box.top + 8)
+                val seen = com.kilon.agentvscreen.core.IconLook.of(a.crop)?.bestIn(freshFrameOf(d), at)
+                if (seen != null && seen.score >= com.kilon.agentvscreen.core.IconLook.SAME) {
+                    val x = seen.box.centerX(); val y = seen.box.centerY()
+                    val (words, around) = wordsAtWithContext(sid, d, x, y, acted = ctx.acted)
+                    return Target(x, y, "#${t.n}", box = seen.box, atPoint = words, isElement = true, contextEls = around)
+                }
+            }
             // A number from an earlier list: its element left the screen (numbers are never reused, see numbered()).
             val was = Numbers.label("$sid@${d.generation}", t.n)
             if (was != null) {
@@ -2018,26 +2027,7 @@ internal fun VScreenOffloadHandler.target(sid: String, d: VScreenDisplay, t: Ste
             }
         }
     }
-    is StepTarget.Icon -> run {
-        val pkg = workApp(sid, d) ?: runCatching { VScreenShell.topPackage(d.displayId) }.getOrNull()
-        val mark = pkg?.let { com.kilon.agentvscreen.core.VScreenMap.icon(it, t.name) }
-            ?: throw StepRefused("NOT_FOUND", tr(S.vscreen_act_icon_not_saved, t.name, pkg ?: "?"))
-        val tpl = com.kilon.agentvscreen.core.VScreenMap.iconBitmap(pkg, mark.name)
-            ?: throw StepRefused("NOT_FOUND", tr(S.vscreen_act_icon_not_saved, t.name, pkg))
-        val frame = freshFrameOf(d)
-        val matched = try {
-            com.kilon.agentvscreen.core.VScreenGame.matchIcon(tpl, mark.permille(), frame)
-        } finally {
-            tpl.recycle()
-        } ?: throw StepRefused("NOT_FOUND", tr(S.vscreen_act_icon_not_found, t.name))
-        val b = matched.first
-        val x = b.centerX() + t.dx
-        val y = b.centerY() + t.dy
-        if (x !in 0 until d.width || y !in 0 until d.height) {
-            throw StepRefused("OUT_OF_BOUNDS", tr(S.vscreen_act_is_outside_the_x_screen, x, y, d.width, d.height))
-        }
-        Target(x, y, "icon:${mark.name}", box = if (t.dx == 0 && t.dy == 0) b else null, isElement = t.dx == 0 && t.dy == 0)
-    }
+    is StepTarget.Icon -> iconTarget(sid, d, t)
     is StepTarget.Words -> run {
         // 1.4.0-beta5: with an offset the point is beside the words, not on them (no box: it is a point tap).
         fun hit(e: El, sourceEls: List<El>): Target = if (t.dx == 0 && t.dy == 0) {
@@ -2082,6 +2072,52 @@ internal fun VScreenOffloadHandler.target(sid: String, d: VScreenDisplay, t: Ste
             ?: throw buildAmbiguousRefusal(t.text, hits)
         hit(pick, els)
     }
+}
+
+/** Where `icon:<name>` is now, or why nothing is tapped: not here, or several places it could be. */
+private fun VScreenOffloadHandler.iconTarget(sid: String, d: VScreenDisplay, t: StepTarget.Icon): Target {
+    // The app on the screen, not the one the chat set out for: its icons are the ones that can be there.
+    val act = runCatching { VScreenShell.topActivity(d.displayId) }.getOrNull()
+    val pkg = act?.substringBefore('/') ?: workApp(sid, d)
+    val mark = pkg?.let { VScreenMap.icon(it, t.name) } ?: throw StepRefused("NOT_FOUND", tr(S.vscreen_act_icon_not_saved, t.name, pkg ?: "?"))
+    fun ask(frame: Bitmap, els: List<El>): IconHit {
+        val look = SavedIcon.lookOf(pkg, mark, frame.width, frame.height) ?: throw StepRefused("NOT_FOUND", tr(S.vscreen_act_icon_not_saved, t.name, pkg))
+        return SavedIcon.find(mark, look, frame, els, act, wide = true, byId = true)
+    }
+    // The app's own layout first (fast); a full look, with the words drawn in pictures, when that does not settle it.
+    var els = runCatching { mergeElements(d, a11yRaw(d), null) }.getOrDefault(emptyList())
+    val hit = ask(freshFrameOf(d), els).takeIf { it is IconHit.At } ?: snapshot(d).let { sn ->
+        els = sn.els
+        sn.frame?.let { ask(it, sn.els) } ?: IconHit.None()
+    }
+    when (hit) {
+        is IconHit.At -> VScreenMap.iconAsked(pkg, mark.name, found = true)
+        is IconHit.None -> {
+            // Counted only where it should be: its row is on the screen, or it has no row and this is the page it was on.
+            val here = hit.here || mark.row == null && mark.page != null &&
+                Teach.atStart(mark.page, pkg, act) { w -> val p = TextPat(w); els.any { p.hit(it.text) } } == null
+            if (here) VScreenMap.iconAsked(pkg, mark.name, found = false)
+            val said = if (here) tr(S.vscreen_act_icon_looks_different, mark.name) else tr(S.vscreen_act_icon_not_found, mark.name)
+            throw StepRefused("NOT_FOUND", said + (mark.row?.takeIf { !here }?.let { tr(S.vscreen_act_icon_its_row, it) } ?: ""), systemMessage = said, screenExcerpts = listOfNotNull(mark.row))
+        }
+        is IconHit.Unsure -> {
+            fun said(words: Boolean): String {
+                val places = hit.places.take(4).joinToString("; ") { p -> "(${p.box.centerX()},${p.box.centerY()})" + (p.words?.takeIf { words }?.let { " " + ScreenText.quote(it, maxLen = 24) } ?: "") }
+                return when (hit.why) {
+                    IconHit.Why.SEVERAL -> tr(S.vscreen_act_icon_several, mark.name, hit.places.size, places)
+                    IconHit.Why.OTHER_WORDS -> tr(S.vscreen_act_icon_other_words, mark.name, mark.row?.takeIf { words } ?: "…", places)
+                    IconHit.Why.NO_WORDS_KEPT -> tr(S.vscreen_act_icon_no_words_kept, mark.name, places)
+                }
+            }
+            throw StepRefused("AMBIGUOUS", said(true), systemMessage = said(false), screenExcerpts = hit.places.take(4).mapNotNull { it.words })
+        }
+    }
+    val x = hit.box.centerX() + t.dx; val y = hit.box.centerY() + t.dy
+    if (x !in 0 until d.width || y !in 0 until d.height) throw StepRefused("OUT_OF_BOUNDS", tr(S.vscreen_act_is_outside_the_x_screen, x, y, d.width, d.height))
+    val on = t.dx == 0 && t.dy == 0
+    // The payment check reads what is AT the point (the words of its row) and the name the icon was given.
+    return Target(x, y, "icon:${mark.name}" + (hit.words?.let { " " + ScreenText.quote(it, maxLen = 24) } ?: ""), box = if (on) hit.box else null,
+        atPoint = listOfNotNull(labelAt(els.filter { !it.placeholder }, x, y) ?: hit.words, "icon:${mark.name}").joinToString(" "), isElement = on, contextEls = els)
 }
 
 internal data class NearMissParts(

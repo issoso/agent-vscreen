@@ -47,14 +47,20 @@ internal sealed class TeachEv {
     /** 1.3.0-beta19 (rainbow): a small picture of the screen at the same moment, for the lesson's contact sheet. */
     @Volatile var pic: TeachPic? = null
     @Volatile internal var pending: Future<*>? = null
+    /** Finding out what a touch landed on, when it has no words ([Teach.pointedAt]). */
+    @Volatile internal var pointed: Future<*>? = null
 
     class Touch(override val t: Long, val x: Int, val y: Int) : TeachEv() {
         val path = ArrayList<IntArray>().apply { add(intArrayOf(x, y, 0)) }
         internal val startedMonoAt = Clock.monoMs()
         @Volatile var end = -1L
         @Volatile var cancelled = false
-        /** Matched saved visual icon name when the tap landed on a wordless icon saved via `note icon`. */
+        /** The picture the finger landed on, taken before the app hears of the touch (a pressed button looks different). */
+        @Volatile internal var frame: android.graphics.Bitmap? = null
+        /** The kept icon it landed on, when it landed on something without words. */
         @Volatile var iconName: String? = null
+        /** The thing without words it landed on, cut out: kept as an icon together with the lesson. */
+        @Volatile var icon: IconDraft? = null
     }
     /** [whole]: the field now reads [text] (the full screen box mirrors the field); otherwise [text] was added. */
     class Typed(override val t: Long, val text: String, val whole: Boolean = false) : TeachEv()
@@ -87,6 +93,9 @@ internal data class TeachLine(
     val pos: String? = null,
     /** 1.4.0-beta11: after this step the agent checks ([Teach.build] writes `check "<it>"`); null = no check. */
     val check: String? = null,
+    /** The icon this step taps, not kept yet, and the name [head] calls it by. */
+    val icon: IconDraft? = null,
+    val iconName: String? = null,
 )
 
 /** 1.3.0 (rainbow): a small picture of the background screen while a lesson was recorded; [scale] maps screen pixels onto it. */
@@ -172,6 +181,7 @@ internal object Teach {
     private fun sync() { UserAsk.bind(_lesson.value.askId) }
     private var current: TeachEv.Touch? = null
     private val reader = Executors.newSingleThreadExecutor { r -> Thread(r, "vscreen-teach").apply { isDaemon = true } }
+    private val pointer = Executors.newSingleThreadExecutor { r -> Thread(r, "vscreen-teach-icon").apply { isDaemon = true } }
     private val progressTimer = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "vscreen-teach-pic").apply { isDaemon = true } }
 
     /** For tests: a reading without the phone. */
@@ -407,10 +417,10 @@ internal object Teach {
     }
 
     /** 1.3.0: the screen now as a small picture ([TeachPic.W] px wide), or null. */
-    private fun grab(): TeachPic? = runCatching {
+    private fun grab(of: android.graphics.Bitmap? = null): TeachPic? = runCatching {
         if (snapSource != null) return null
         val d = BackgroundOperation.state.value.ownerSessionId?.let { BackgroundOperation.previewDisplayFor(it) } ?: return null
-        val f = d.latestFrame() ?: return null
+        val f = of?.takeIf { !it.isRecycled } ?: d.latestFrame() ?: return null
         val w = TeachPic.W; val h = (f.height.toLong() * w / maxOf(1, f.width)).toInt().coerceAtLeast(1)
         val small = android.graphics.Bitmap.createScaledBitmap(f, w, h, true)
         val pic = small.copy(android.graphics.Bitmap.Config.RGB_565, false)
@@ -424,27 +434,47 @@ internal object Teach {
         r.lastEventAt = System.currentTimeMillis()
         e.pending = reader.submit {
             e.before = read(r.displayId)
-            e.pic = grab()
-            if (e is TeachEv.Touch && wordsAt(e.before, e.x, e.y) == null) {
-                val pkg = e.before?.pkg
-                val saved = pkg?.let { VScreenMap.icons(it) }.orEmpty()
-                if (saved.isNotEmpty()) {
-                    val d = BackgroundOperation.state.value.ownerSessionId?.let { BackgroundOperation.previewDisplayFor(it) }
-                    val frame = d?.latestFrame()?.takeIf { !it.isRecycled }
-                    if (frame != null) {
-                        for (ic in saved) {
-                            val tpl = VScreenMap.iconBitmap(pkg!!, ic.name) ?: continue
-                            val hit = try { com.kilon.agentvscreen.core.VScreenGame.matchIcon(tpl, ic.permille(), frame) } finally { tpl.recycle() }
-                            if (hit != null && hit.first.contains(e.x, e.y)) {
-                                e.iconName = ic.name
-                                break
-                            }
-                        }
-                    }
-                }
-            }
+            e.pic = grab((e as? TeachEv.Touch)?.frame)
         }
+        // By itself: the finger's lift waits for the reading above, and never for what the icon turns out to be.
+        if (e is TeachEv.Touch) e.pointed = pointer.submit { runCatching { e.pending?.get(4, TimeUnit.SECONDS) }; runCatching { pointedAt(e) } }
         recState(r)
+    }
+
+    /** The picture on the background screen this moment (a look-up, no waiting: the caller is the user's finger). */
+    internal var frameSource: () -> android.graphics.Bitmap? = {
+        if (snapSource != null) null
+        else BackgroundOperation.state.value.ownerSessionId?.let { BackgroundOperation.previewDisplayFor(it) }?.latestFrame()?.takeIf { !it.isRecycled }
+    }
+
+    /**
+     * The finger landed on something without words: which kept icon it is, else the thing itself cut out of the picture
+     * from before the touch, so the lesson names it and not a point. A switch is left out (its picture is its state;
+     * the words beside it find it), and so is an app the user closed to agents.
+     */
+    internal fun pointedAt(e: TeachEv.Touch) {
+        val frame = e.frame?.takeIf { !it.isRecycled }
+        e.frame = null
+        val sn = e.before ?: return
+        val pkg = sn.pkg ?: return
+        if (frame == null || wordsAt(sn, e.x, e.y) != null) return
+        if (com.kilon.agentvscreen.core.Guard.check(com.kilon.agentvscreen.core.Guard.Act.READ, pkg) is com.kilon.agentvscreen.core.Guard.Verdict.Deny) return
+        for (m in VScreenMap.icons(pkg)) {
+            if (!m.onPage(sn.act)) continue
+            val look = SavedIcon.lookOf(pkg, m, frame.width, frame.height) ?: continue
+            val hit = SavedIcon.find(m, look, frame, sn.els, sn.act, wide = SavedIcon.drawn(sn.els)) as? IconHit.At ?: continue
+            if (hit.box.contains(e.x, e.y)) { e.iconName = m.name; return }
+        }
+        val under = sn.els.filter { it.box.contains(e.x, e.y) && !it.editable && !it.password && !it.scrollable }
+            .minByOrNull { it.box.width().toLong() * it.box.height() }
+        if (under?.checked != null) return
+        val small = under?.takeIf { (it.kind == ElKind.NO_TEXT || it.iconButton) && it.box.width() <= frame.width / 3 }?.box
+        // A finger that has moved on is a swipe: it is about the page, not about what it started on.
+        if (small == null && e.path.last().let { hypot((it[0] - e.x).toDouble(), (it[1] - e.y).toDouble()) >= SLOP }) return
+        // Not laid out as a thing of its own: the optional icon detector says how far it reaches.
+        val box = small ?: com.kilon.agentvscreen.core.VScreenDetector.takeIf { it.active() }?.detect(frame).orEmpty()
+            .map { it.box }.filter { it.contains(e.x, e.y) }.minByOrNull { it.width().toLong() * it.height() } ?: return
+        e.icon = IconDraft.of(frame, box, sn.els, pkg, sn.act)
     }
 
     // ── what the user does (UserTouch, the typing field, the keys) ──
@@ -452,7 +482,7 @@ internal object Teach {
     fun touchDown(displayId: Int, x: Int, y: Int) = synchronized(this) {
         val r = rec?.takeIf { it.displayId == displayId && !it.paused } ?: return
         flushTyping(r)
-        current = TeachEv.Touch(System.currentTimeMillis(), x, y).also { add(r, it) }
+        current = TeachEv.Touch(System.currentTimeMillis(), x, y).also { it.frame = frameSource(); add(r, it) }
     }
 
     fun touchMove(x: Int, y: Int) = synchronized(this) {
@@ -543,7 +573,7 @@ internal object Teach {
         Thread({
             val end = end0 ?: if (endWaitMs > 0) null else runCatching { reader.submit<TeachSnap?> { read(r.displayId) }.get(4, TimeUnit.SECONDS) }.getOrNull()
             val endPic = endPic0 ?: if (endWaitMs > 0) null else runCatching { reader.submit<TeachPic?> { grab() }.get(2, TimeUnit.SECONDS) }.getOrNull()
-            r.events.forEach { e -> runCatching { e.pending?.get(4, TimeUnit.SECONDS) } }
+            r.events.forEach { e -> runCatching { e.pending?.get(4, TimeUnit.SECONDS); e.pointed?.get(4, TimeUnit.SECONDS) } }
             val evs = r.events.filter { it !is TeachEv.Touch || (!it.cancelled && it.end > 0) }
             val app = evs.firstNotNullOfOrNull { it.before?.pkg } ?: end?.pkg
             runCatching { r.startRead?.get(4, TimeUnit.SECONDS) }
@@ -720,10 +750,14 @@ internal object Teach {
 
     private fun quote(s: String) = if (s.any { it.isWhitespace() }) "\"$s\"" else s
 
-    /** The words under (x, y) that name it once, or null. */
-    internal fun wordsAt(sn: TeachSnap?, x: Int, y: Int): String? {
-        val under = texts(sn).filter { it.box.contains(x, y) }.sortedBy { it.box.width().toLong() * it.box.height() }
-        val e = under.firstOrNull() ?: return null
+    /**
+     * The words under (x, y) that name it once, or null. A button of its own inside a worded row (the bin at the end of
+     * a file's row) is not the row: `tap <the row's words>` would press the middle of the row. [row]: the row will do.
+     */
+    internal fun wordsAt(sn: TeachSnap?, x: Int, y: Int, row: Boolean = false): String? {
+        fun area(e: El) = e.box.width().toLong() * e.box.height()
+        val e = texts(sn).filter { it.box.contains(x, y) }.minByOrNull { area(it) } ?: return null
+        if (!row && sn!!.els.any { it.kind == ElKind.NO_TEXT && (it.clickable || it.checked != null) && it.box.contains(x, y) && area(it) < area(e) }) return null
         val t = e.text.trim()
         if (!nameable(t) || !unique(sn, t)) return null
         return t
@@ -791,6 +825,7 @@ internal object Teach {
 
     internal fun translate(evs: List<TeachEv>, end: TeachSnap?, size: Pair<Int, Int>? = null): List<TeachLine> {
         this.size = size?.takeIf { it.first > 0 && it.second > 0 }
+        named.clear()
         try { return translateIn(evs, end) } finally { this.size = null }
     }
 
@@ -858,7 +893,7 @@ internal object Teach {
         val cx = xs.average().toInt(); val cy = ys.average().toInt()
         // 1) Scrolled to find something, then tapped it.
         if (after is TeachEv.Touch && !moved(after) && end != null) {
-            val w = wordsAt(end, after.x, after.y)
+            val w = wordsAt(end, after.x, after.y, row = true)
             if (w != null && texts(before).none { VScreenOcr.norm(it.text) == VScreenOcr.norm(w) }) {
                 val len = 0.4 * (if (vertical) (end.els.maxOfOrNull { it.box.bottom } ?: 1600) else (end.els.maxOfOrNull { it.box.right } ?: 1000))
                 val sw = swipe(cx, cy, vertical, dir, len.toInt())
@@ -896,6 +931,19 @@ internal object Teach {
             else "swipe ${pt((x - dir * h).coerceAtLeast(1), y)} ${pt((x + dir * h).coerceAtLeast(1), y)} 450ms"
     }
 
+    /** The icons cut out in the lesson being written, with the names given to them. */
+    private val named = ArrayList<Pair<IconDraft, String>>()
+
+    /** What the lesson calls [d]: the name it already gave the same button, else 图标1, 图标2 … (the user may name it). */
+    private fun nameFor(d: IconDraft, pkg: String?): String {
+        val look = com.kilon.agentvscreen.core.IconLook.of(d.crop)
+        named.firstOrNull { (o, _) -> look != null && o.row == d.row && o.crop.width == d.crop.width && o.crop.height == d.crop.height &&
+            look.bestIn(o.crop, android.graphics.Rect(0, 0, 0, 0))?.let { it.score >= com.kilon.agentvscreen.core.IconLook.SAME } == true }?.let { return it.second }
+        val name = VScreenMap.freeIconName(pkg.orEmpty(), tr(S.vscreen_teach_icon), named.map { it.second })
+        named += d to name
+        return name
+    }
+
     private fun touchLine(e: TeachEv.Touch, next: TeachSnap?): TeachLine {
         val last = e.path.last()
         val far = e.path.maxOf { hypot((it[0] - e.x).toDouble(), (it[1] - e.y).toDouble()) }
@@ -903,7 +951,7 @@ internal object Teach {
         if (far < SLOP) {
             val press = ms >= PRESS_MS
             val words = wordsAt(e.before, e.x, e.y)
-            val icon = if (words == null) e.iconName else null
+            val icon = if (words == null) e.iconName ?: e.icon?.let { nameFor(it, e.before?.pkg) } else null
             val anchor = if (words == null && icon == null) anchorAt(e.before, e.x, e.y) else null
             val target = words?.let { quote(it) }
                 ?: icon?.let { "icon:$it" }
@@ -913,7 +961,7 @@ internal object Teach {
             val head = if (press) "$verb $target ${((ms + 50) / 100 * 100).coerceIn(100, 10_000)}ms" else "$verb $target"
             val c = changeCond(e.before, next, listOfNotNull(words, anchor?.first).toSet())
             val what = (if (press) tr(S.vscreen_teach_held) else tr(S.vscreen_teach_tapped)) + (words?.let { tr(S.vscreen_teach_text, it) }
-                ?: icon?.let { " icon:$it" }
+                ?: icon?.let { tr(S.vscreen_teach_text, it) }
                 ?: anchor?.let { tr(S.vscreen_teach_beside, it.first) } ?: " (${e.x}, ${e.y})")
             val warn = when {
                 next != null && e.before != null && sameScreen(e.before!!, next) -> tr(S.vscreen_teach_no_change_was_read_afterwards_2)
@@ -921,7 +969,8 @@ internal object Teach {
                 words == null -> tr(S.vscreen_teach_no_words_name_that_place)
                 else -> null
             }
-            return TeachLine(head, c?.first, what + (c?.let { "，" + it.second } ?: ""), verb, warn = warn, at = e.x to e.y, words = words, snap = e.before, pos = pt(e.x, e.y))
+            return TeachLine(head, c?.first, what + (c?.let { "，" + it.second } ?: ""), verb, warn = warn, at = e.x to e.y, words = words, snap = e.before, pos = pt(e.x, e.y),
+                icon = if (words == null && e.iconName == null) e.icon else null, iconName = icon)
         }
         // Moved: a straight line is a swipe; a bent path is a drag through its turns.
         val dur = ms.coerceIn(50, 10_000)
@@ -938,6 +987,28 @@ internal object Teach {
         return TeachLine("drag " + picked.joinToString(" ") { pt(it[0], it[1]) } + " ${dur}ms", null,
             tr(S.vscreen_teach_dragged_through_points, picked.size), "drag",
             warn = tr(S.vscreen_teach_replayed_as_is_what_this_2))
+    }
+
+    /** [lines] with the lesson's icons called what the user called them ([names]: the name given to it → theirs). */
+    internal fun withIconNames(lines: List<TeachLine>, names: Map<String, String>): List<TeachLine> = if (names.isEmpty()) lines else lines.map { l ->
+        val to = l.iconName?.takeIf { l.icon != null }?.let { names[it] }?.takeIf { it.isNotEmpty() && it != l.iconName } ?: return@map l
+        l.copy(head = renameIcon(l.head, l.iconName, to), why = l.why.replaceFirst("「${l.iconName}」", "「$to」").replaceFirst("\"${l.iconName}\"", "\"$to\""), iconName = to)
+    }
+
+    /**
+     * Keep the icons the kept steps tap, together with the lesson; [steps] with the names they were kept under (a
+     * name already taken gets a number). With no room left the step goes to the place it was shown at.
+     */
+    internal fun keepIcons(pkg: String, steps: String, lines: List<TeachLine>, by: String?): String {
+        var out = steps
+        for (l in lines.filter { it.icon != null }.distinctBy { it.iconName }) {
+            val name = l.iconName ?: continue
+            if (iconsIn(out).none { it.equals(name, ignoreCase = true) }) continue
+            val free = if (VScreenMap.icon(pkg, name) == null) name else VScreenMap.freeIconName(pkg, "$name-")
+            out = if (VScreenMap.saveIcon(pkg, free, l.icon!!, taught = true, by = by) != null) renameIcon(out, name, free)
+                else out.replace("icon:$name", l.pos ?: continue)
+        }
+        return out
     }
 
     /**
@@ -1089,7 +1160,7 @@ internal fun VScreenOffloadHandler.teachCmd(sid: String?, args: OffloadArgs): Na
             (if (words.isNotEmpty()) tr(S.vscreen_notes_a_page_showing, words.joinToString("」「"), words.joinToString("\", \"")) else "")
     }
     val next = "[Post-teach loop] 1. Check [Now] against the storyboard's Start tile. Only when the flow is safe to repeat (NEVER re-execute payments, sends, submissions, or irreversible actions just to test), reset any leftover state outside the segment when needed (if start differs, `use` warns `NOT_AT_START` with the storyboard and still runs), run `act \"$use\"` once, and verify against the End tile. " +
-        "2. Generalise run-specific literals into `{1}` blanks or `*wildcards*`, save textless icons with `note icon <name> x1,y1,x2,y2` and rewrite coordinates to `tap icon:<name>`, add `try`/`if` inside the segment for secondary leftover state after start checks pass, add `until` conditions, and insert `check \"verify against storyboard step N\"` at critical transitions. " +
+        "2. Generalise run-specific literals into `{1}` blanks or `*wildcards*`, give icons the lesson kept as `icon:<name>` a telling name with `note icon <new name> icon:<old>` (the steps follow), add `try`/`if` inside the segment for secondary leftover state after start checks pass, add `until` conditions, and insert `check \"verify against storyboard step N\"` at critical transitions. " +
         "3. Save back with `note save $seg \"<all steps>\"`, record app gotchas with `note \"<lesson>\"`, and re-verify when safe to repeat. `note show $seg` displays steps and storyboard."
     data.put("next", next)
     if (repeat) data.put("again", false).put("note", tr(S.vscreen_teach_this_segment_was_already_given))
@@ -1139,6 +1210,19 @@ internal object Draft {
         return TeachPic(b, o.optDouble("${name}Scale", 1.0).toFloat())
     }
 
+    private fun iconJson(name: String, d: IconDraft): org.json.JSONObject {
+        com.kilon.agentvscreen.core.Pictures.write(d.crop, java.io.File(dir!!, "$name.jpg"), com.kilon.agentvscreen.core.Pictures.Use.ICON, fit = false)
+        return org.json.JSONObject().put("box", org.json.JSONArray(listOf(d.box.left, d.box.top, d.box.right, d.box.bottom))).put("w", d.frameW).put("h", d.frameH)
+            .put("row", d.row).put("inRow", d.inRow).put("viewId", d.viewId).put("page", d.page)
+    }
+
+    private fun iconOf(name: String, o: org.json.JSONObject): IconDraft? {
+        val b = android.graphics.BitmapFactory.decodeFile(java.io.File(dir ?: return null, "$name.jpg").path) ?: return null
+        val x = o.getJSONArray("box")
+        return IconDraft(b, android.graphics.Rect(x.getInt(0), x.getInt(1), x.getInt(2), x.getInt(3)), o.getInt("w"), o.getInt("h"),
+            o.optString("row").takeIf { it.isNotEmpty() }, o.optBoolean("inRow"), o.optString("viewId").takeIf { it.isNotEmpty() }, o.optJSONObject("page"))
+    }
+
     fun save(ctx: Context, r: Teach.Result) = runCatching {
         if (dir == null) dir = java.io.File(ctx.applicationContext.filesDir, "lesson-draft")
         val d = dir!!
@@ -1152,8 +1236,8 @@ internal object Draft {
         o.put("lines", org.json.JSONArray(r.lines.mapIndexed { i, l ->
             org.json.JSONObject().put("head", l.head).put("until", l.until).put("why", l.why).put("kind", l.kind)
                 .put("typed", if (l.secret) null else l.typed).put("secret", l.secret).put("warn", l.warn)
-                .put("ax", l.at?.first ?: -1).put("ay", l.at?.second ?: -1).put("words", l.words).put("pos", l.pos).put("check", l.check)
-                .also { pic("p$i", l.pic, it) }
+                .put("ax", l.at?.first ?: -1).put("ay", l.at?.second ?: -1).put("words", l.words).put("pos", l.pos).put("check", l.check).put("iconName", l.iconName)
+                .also { pic("p$i", l.pic, it); l.icon?.let { ic -> it.put("icon", iconJson("i$i", ic)) } }
         }))
         java.io.File(d, "draft.json").writeText(o.toString())
     }.onFailure { com.kilon.agentvscreen.host.AppLogger.warning(TAG, "save: ${it.message}") }
@@ -1167,7 +1251,8 @@ internal object Draft {
             val l = arr.getJSONObject(i)
             val ax = l.optInt("ax", -1); val ay = l.optInt("ay", -1)
             TeachLine(l.getString("head"), str(l, "until"), l.optString("why"), l.optString("kind"), str(l, "typed"), l.optBoolean("secret"),
-                str(l, "warn"), if (ax >= 0 && ay >= 0) ax to ay else null, str(l, "words"), null, picOf("p$i", l), str(l, "pos"), str(l, "check"))
+                str(l, "warn"), if (ax >= 0 && ay >= 0) ax to ay else null, str(l, "words"), null, picOf("p$i", l), str(l, "pos"), str(l, "check"),
+                icon = l.optJSONObject("icon")?.let { iconOf("i$i", it) }, iconName = str(l, "iconName"))
         }
         val ask = o.optJSONObject("ask")?.let { a ->
             UserAsk.Ask(a.getInt("id"), UserAsk.Kind.TEACH, a.getString("key"), a.getString("token"), a.getString("tokenName"), a.getString("session"),

@@ -30,15 +30,46 @@ internal object VScreenMap {
     const val MAX_SEGMENTS = 30
     const val MAX_ICONS = 30
 
-    /** Named visual icon template learned for an app (e.g. game buttons with no text), matched via [VScreenGame.matchIcon]. */
+    /**
+     * A thing without words, known by its picture ([iconBitmap]) and by what tells it from the ones that look like it:
+     * [row] the words of the row it belongs to ([inRow]: it lies inside that row, else beside those words), [viewId] the
+     * app's own id for it, [page] where it was. Icons kept before 2.1.1-beta9 have only the picture. The box is in
+     * thousandths of the frame. [misses]: times in a row it was asked for on its page and not recognised.
+     */
     class IconMark(
         val name: String, val note: String, val rx1: Int, val ry1: Int, val rx2: Int, val ry2: Int,
         val at: Long, val by: String? = null,
+        val row: String? = null, val inRow: Boolean = false, val viewId: String? = null, val page: JSONObject? = null,
+        val taught: Boolean = false, val misses: Int = 0,
+        /** Its exact size in pixels, on a frame whose shorter side was [side] (0: kept before 2.1.1-beta9). */
+        val pw: Int = 0, val ph: Int = 0, val side: Int = 0,
     ) {
-        fun permille(): android.graphics.Rect = android.graphics.Rect(rx1, ry1, rx2, ry2)
+        val stale: Boolean get() = misses >= STALE_MISSES
+        private val activity: String? get() = page?.optString("activity")?.takeIf { it.isNotEmpty() && it != "null" }
+        /** Could be on the page [now] shows (an icon that knows no page could be on any). */
+        fun onPage(now: String?): Boolean = activity.let { it == null || now == null || it == now }
+        fun boxIn(w: Int, h: Int): android.graphics.Rect {
+            fun at(v: Int, of: Int) = Math.round(v * of / 1000f)
+            if (side <= 0) return android.graphics.Rect(at(rx1, w), at(ry1, h), at(rx2, w).coerceAtLeast(at(rx1, w) + 1), at(ry2, h).coerceAtLeast(at(ry1, h) + 1))
+            val k = minOf(w, h).toFloat() / side
+            val bw = Math.round(pw * k).coerceAtLeast(1); val bh = Math.round(ph * k).coerceAtLeast(1)
+            val l = at(rx1 + rx2, w) / 2 - bw / 2; val t = at(ry1 + ry2, h) / 2 - bh / 2
+            return android.graphics.Rect(l, t, l + bw, t + bh)
+        }
+        fun copy(name: String = this.name, misses: Int = this.misses) =
+            IconMark(name, note, rx1, ry1, rx2, ry2, at, by, row, inRow, viewId, page, taught, misses, pw, ph, side)
         fun json(): JSONObject = JSONObject().put("name", name).put("note", note)
             .put("rx1", rx1).put("ry1", ry1).put("rx2", rx2).put("ry2", ry2).put("at", at)
-            .also { o -> by?.let { o.put("by", it) } }
+            .also { o -> by?.let { o.put("by", it) }; row?.let { o.put("row", it).put("in_row", inRow) }; viewId?.let { o.put("view_id", it) }
+                page?.let { o.put("page", it) }; if (taught) o.put("taught", true); if (misses > 0) o.put("misses", misses); if (side > 0) o.put("w", pw).put("h", ph).put("side", side) }
+        companion object {
+            const val STALE_MISSES = 3
+            fun of(o: JSONObject): IconMark {
+                fun str(k: String) = o.optString(k).takeIf { it.isNotEmpty() }
+                return IconMark(o.getString("name"), o.optString("note"), o.optInt("rx1"), o.optInt("ry1"), o.optInt("rx2"), o.optInt("ry2"), o.optLong("at"), str("by"),
+                    str("row"), o.optBoolean("in_row"), str("view_id"), o.optJSONObject("page"), o.optBoolean("taught"), o.optInt("misses"), o.optInt("w"), o.optInt("h"), o.optInt("side"))
+            }
+        }
     }
 
     /** [page]: the page it was written on (same shape as a lesson's start: app / activity / words), or null. */
@@ -94,7 +125,7 @@ internal object VScreenMap {
             arr(o, "notes").forEach { n -> m.notes += Note(n.getInt("id"), n.getString("text"), n.optLong("at"), n.optString("by").ifEmpty { null }, n.optString("app_version").ifEmpty { null }, n.optJSONObject("page")) }
             arr(o, "segments").forEach { s -> m.segments += Segment(s.getString("name"), s.getString("steps"), s.optLong("at"), s.optInt("uses"), s.optJSONObject("start"), s.optString("by").takeIf { it.isNotEmpty() },
                 s.optBoolean("taught"), s.optString("asked").takeIf { it.isNotEmpty() }, s.optLong("last_used_at", 0L), s.optBoolean("imported")) }
-            arr(o, "icons").forEach { ic -> m.icons += IconMark(ic.getString("name"), ic.optString("note"), ic.optInt("rx1"), ic.optInt("ry1"), ic.optInt("rx2"), ic.optInt("ry2"), ic.optLong("at"), ic.optString("by").takeIf { it.isNotEmpty() }) }
+            arr(o, "icons").forEach { ic -> m.icons += IconMark.of(ic) }
             o.optJSONObject("profile")?.let { p -> p.keys().forEach { k0 ->
                 val k = LEGACY_KEYS[k0] ?: k0
                 PROFILE_KEYS[k]?.invoke(p.optString(k0))?.let { v -> if (k !in m.profile || k == k0) m.profile[k] = v } } }
@@ -292,42 +323,82 @@ internal object VScreenMap {
     fun iconBitmap(pkg: String, name: String): android.graphics.Bitmap? =
         iconFile(pkg, name)?.takeIf { it.isFile }?.let { runCatching { android.graphics.BitmapFactory.decodeFile(it.path) }.getOrNull() }
 
-    @Synchronized fun saveIcon(
-        pkg: String,
-        name: String,
-        crop: android.graphics.Bitmap,
-        box: android.graphics.Rect,
-        frameW: Int,
-        frameH: Int,
-        note: String = "",
-        by: String? = com.kilon.agentvscreen.cmd.Call.current()?.tokenId,
-    ): IconMark {
-        val cleanName = name.trim().replace(Regex("\\s+"), "-").take(32)
-        val f = iconFile(pkg, cleanName)
-        if (f != null) {
-            f.parentFile?.mkdirs()
-            Pictures.write(crop, f, Pictures.Use.ICON)
-        }
+    fun iconName(name: String): String = name.trim().replace(Regex("\\s+"), "-").take(32)
+
+    /** The lessons, segments and habits of [pkg] whose steps name the icon [name]. */
+    @Synchronized fun iconUsers(pkg: String, name: String): List<String> {
         val m = load(pkg)
-        m.icons.removeAll { it.name.equals(cleanName, ignoreCase = true) }
-        val w = frameW.coerceAtLeast(1); val h = frameH.coerceAtLeast(1)
-        val mark = IconMark(
-            name = cleanName,
-            note = note.trim().take(120),
-            rx1 = (box.left * 1000 / w).coerceIn(0, 1000),
-            ry1 = (box.top * 1000 / h).coerceIn(0, 1000),
-            rx2 = (box.right * 1000 / w).coerceIn(1, 1000),
-            ry2 = (box.bottom * 1000 / h).coerceIn(1, 1000),
-            at = System.currentTimeMillis(),
-            by = by,
-        )
-        m.icons += mark
-        while (m.icons.size > MAX_ICONS) {
-            val old = m.icons.removeAt(0)
-            iconFile(pkg, old.name)?.delete()
+        fun uses(steps: String) = com.kilon.agentvscreen.cmd.iconsIn(steps).any { it.equals(name, ignoreCase = true) }
+        return m.segments.filter { uses(it.steps) }.map { it.name } + listOf("before", "after").filter { k -> m.profile[k]?.let { uses(it) } == true }
+    }
+
+    /** Icons the steps of [pkg] name that are not kept on this phone (steps from another phone, a deleted icon). */
+    @Synchronized fun missingIcons(pkg: String, steps: String): List<String> {
+        val m = load(pkg)
+        return com.kilon.agentvscreen.cmd.iconsIn(steps).filter { n -> m.icons.none { it.name.equals(n, ignoreCase = true) } }
+    }
+
+    /** A name for an icon nobody has named yet: [base]1, [base]2 … ([also]: names already given out but not kept yet). */
+    @Synchronized fun freeIconName(pkg: String, base: String, also: Collection<String> = emptyList()): String =
+        generateSequence(1) { it + 1 }.map { "$base$it" }.first { n -> n !in also && load(pkg).icons.none { it.name.equals(n, ignoreCase = true) } }
+
+    /**
+     * Keep [draft] as [name] (a kept icon of that name is replaced). Past [MAX_ICONS] the oldest one no steps use goes;
+     * null when every one is in use.
+     */
+    @Synchronized fun saveIcon(pkg: String, name: String, draft: com.kilon.agentvscreen.cmd.IconDraft, note: String = "", taught: Boolean = false,
+                               by: String? = com.kilon.agentvscreen.cmd.Call.current()?.tokenId): IconMark? {
+        val cleanName = iconName(name)
+        val m = load(pkg)
+        val old = m.icons.firstOrNull { it.name.equals(cleanName, ignoreCase = true) }
+        if (old == null && m.icons.size >= MAX_ICONS) {
+            val spare = m.icons.sortedBy { it.at }.firstOrNull { iconUsers(pkg, it.name).isEmpty() } ?: return null
+            m.icons.remove(spare); iconFile(pkg, spare.name)?.delete()
         }
+        iconFile(pkg, cleanName)?.let { f -> f.parentFile?.mkdirs(); Pictures.write(draft.crop, f, Pictures.Use.ICON) }
+        old?.let { m.icons.remove(it) }
+        fun share(v: Int, of: Int) = Math.round(v * 1000f / of.coerceAtLeast(1)).coerceIn(0, 1000)
+        val b = draft.box
+        // Saved again at the same place with other words beside it: a fixed button whose neighbour changes (a player bar).
+        val fixed = old?.row != null && !old.inRow && !draft.inRow && old.row != draft.row &&
+            Math.abs(share(b.centerY(), draft.frameH) - (old.ry1 + old.ry2) / 2) <= 20 && Math.abs(share(b.centerX(), draft.frameW) - (old.rx1 + old.rx2) / 2) <= 20
+        val mark = IconMark(cleanName, note.trim().take(120).ifEmpty { old?.note.orEmpty() },
+            share(b.left, draft.frameW), share(b.top, draft.frameH), share(b.right, draft.frameW), share(b.bottom, draft.frameH),
+            System.currentTimeMillis(), by, draft.row.takeIf { !fixed }, draft.inRow, draft.viewId, draft.page, taught,
+            pw = b.width(), ph = b.height(), side = minOf(draft.frameW, draft.frameH))
+        m.icons += mark
         save(m)
         return mark
+    }
+
+    /** [old] is called [new] from now on, in the steps that use it too. False when there is no [old] or [new] is taken. */
+    @Synchronized fun renameIcon(pkg: String, old: String, new: String): Boolean {
+        val m = load(pkg)
+        val to = iconName(new)
+        val i = m.icons.indexOfFirst { it.name.equals(old, ignoreCase = true) }.takeIf { it >= 0 } ?: return false
+        if (to.isEmpty() || m.icons.withIndex().any { (k, ic) -> k != i && ic.name.equals(to, ignoreCase = true) }) return false
+        val was = m.icons[i]
+        if (was.name == to) return true
+        val from = iconFile(pkg, was.name); val dest = iconFile(pkg, to)
+        if (from != null && dest != null && from != dest) { dest.delete(); if (from.isFile && !from.renameTo(dest)) return false }
+        m.icons[i] = was.copy(name = to)
+        m.segments.indices.forEach { k -> val s = m.segments[k]
+            val steps = com.kilon.agentvscreen.cmd.renameIcon(s.steps, was.name, to)
+            if (steps != s.steps) m.segments[k] = Segment(s.name, steps, s.at, s.uses, s.start, s.by, s.taught, s.asked, s.lastUsedAt, s.imported)
+        }
+        listOf("before", "after").forEach { k -> m.profile[k]?.let { m.profile[k] = com.kilon.agentvscreen.cmd.renameIcon(it, was.name, to) } }
+        save(m)
+        return true
+    }
+
+    /** Asked for by name: it was there ([found]), or it was not recognised on its own page. */
+    @Synchronized fun iconAsked(pkg: String, name: String, found: Boolean) {
+        val m = load(pkg)
+        val i = m.icons.indexOfFirst { it.name.equals(name, ignoreCase = true) }.takeIf { it >= 0 } ?: return
+        val now = if (found) 0 else (m.icons[i].misses + 1).coerceAtMost(IconMark.STALE_MISSES)
+        if (m.icons[i].misses == now) return
+        m.icons[i] = m.icons[i].copy(misses = now)
+        save(m)
     }
 
     @Synchronized fun deleteIcon(pkg: String, name: String): Boolean {

@@ -22,7 +22,8 @@ import java.security.MessageDigest
  * does not depend on the JSON library's key order. A pack without `sha256` (written by hand) is accepted.
  *
  * Never in a pack: tokens or pairing state, which agent made something (`by`, a local token id), use counts, the teach
- * request a lesson answered, and contact sheets (pictures of the user's screen). Text that looks like a secret (an
+ * request a lesson answered, contact sheets and saved icons (pictures of the user's screen; steps that tap an icon
+ * name it, and the phone that imports them says which icons it has to be shown). Text that looks like a secret (an
  * app token, a long key, an email address, the user's own public host, a non-local IP) is replaced by [HIDDEN] and
  * counted, so the person sharing it is told.
  *
@@ -225,7 +226,9 @@ internal object KeptPack {
         return Preview(fresh, same, conflicts, full)
     }
 
-    class Result(val added: Int, val replaced: Int, val renamed: Int, val skipped: Int, val same: Int, val full: Int)
+    class Result(val added: Int, val replaced: Int, val renamed: Int, val skipped: Int, val same: Int, val full: Int,
+                 /** Icons the imported routines tap that are not on this phone: such a routine refuses to start until they are shown. */
+                 val icons: Int = 0)
 
     fun apply(p: Pack, policy: Policy, now: Long = System.currentTimeMillis()): Result {
         var added = 0; var replaced = 0; var renamed = 0; var skipped = 0; var same = 0; var full = 0
@@ -257,7 +260,8 @@ internal object KeptPack {
                 if (changed) VScreenMap.save(m)
             }
         }
-        return Result(added, replaced, renamed, skipped, same, full)
+        val icons = p.apps.sumOf { a -> a.segments.flatMap { VScreenMap.missingIcons(a.pkg, it.steps) }.distinctBy { it.lowercase() }.size }
+        return Result(added, replaced, renamed, skipped, same, full, icons)
     }
 
     /** "name (2)", "name (3)" … the first one not taken. */

@@ -43,6 +43,8 @@ import androidx.compose.ui.unit.sp
 import com.kilon.agentvscreen.S
 import com.kilon.agentvscreen.cmd.Teach
 import com.kilon.agentvscreen.cmd.TeachLine
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
 import com.kilon.agentvscreen.core.VScreenMap
 import com.kilon.agentvscreen.core.VScreenOwnership
 import com.kilon.agentvscreen.host.UserAsk
@@ -79,7 +81,9 @@ internal fun ReviewPane(
     var keep by remember(r) { mutableStateOf(r.lines.indices.toSet()) }
     var literal by remember(r) { mutableStateOf(emptySet<Int>()) }
     var checks by remember(r) { mutableStateOf(r.lines.withIndex().mapNotNull { (i, l) -> l.check?.let { i to it } }.toMap()) }
-    val (stepsText, params) = Teach.build(r.lines, keep, literal, checks)
+    var iconNames by remember(r) { mutableStateOf(emptyMap<String, String>()) }
+    val lines = Teach.withIconNames(r.lines, iconNames)
+    val (stepsText, params) = Teach.build(lines, keep, literal, checks)
     var confirmDiscard by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) { onProtectionDemand(ProtectionDemand.LIVE_OPEN) }
@@ -138,8 +142,14 @@ internal fun ReviewPane(
             params = params,
             screenGone = screenGone,
             canSave = name.isNotBlank() && keep.isNotEmpty() && r.app != null,
-            onSave = { save(ctx, r, name, stepsText, params, keep); onLeave() },
+            onSave = { save(ctx, r, name, stepsText, params, keep, lines); onLeave() },
             onAgain = onAgain,
+            lines = lines,
+            onIconName = { i, v -> r.lines[i].iconName?.let { given ->
+                val to = VScreenMap.iconName(v.filter { it !in ";；\"'“”{}|,，" })
+                // One name for one icon: a name another icon of the lesson has is not taken over.
+                if (lines.none { it.iconName == to && it.iconName != lines[i].iconName }) iconNames = iconNames + (given to to)
+            } },
             modifier = Modifier.weight(1f),
         )
     }
@@ -163,6 +173,8 @@ internal fun RoutineReviewBody(
     onSave: () -> Unit,
     onAgain: () -> Unit,
     modifier: Modifier = Modifier,
+    lines: List<TeachLine> = r.lines,
+    onIconName: (Int, String) -> Unit = { _, _ -> },
 ) {
     val cs = MiuixTheme.colorScheme
     Column(modifier.fillMaxWidth()) {
@@ -222,7 +234,7 @@ internal fun RoutineReviewBody(
                     Modifier.fillMaxWidth().padding(horizontal = Edge.card),
                     insideMargin = PaddingValues(0.dp),
                 ) {
-                    r.lines.forEachIndexed { i, line ->
+                    lines.forEachIndexed { i, line ->
                         if (i > 0) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(start = 52.dp, end = 16.dp),
@@ -240,6 +252,7 @@ internal fun RoutineReviewBody(
                             onLiteral = { onToggleLiteral(i) },
                             check = checks[i],
                             onCheck = { v -> onChangeCheck(i, v) },
+                            onIconName = { v -> onIconName(i, v) },
                         )
                     }
                 }
@@ -336,9 +349,10 @@ private fun StepRow(
     onLiteral: () -> Unit,
     check: String? = null,
     onCheck: (String?) -> Unit = {},
+    onIconName: (String) -> Unit = {},
 ) {
     val cs = MiuixTheme.colorScheme
-    var expanded by remember(l) { mutableStateOf(false) }
+    var expanded by remember(i) { mutableStateOf(false) }
     val shown = when {
         l.kind == "value" && l.typed != null && !lit -> l.head + " until " + l.until.orEmpty().replaceFirst("text:${l.typed} in ", "text:{$params} in ")
         l.kind != "type" -> l.head + (l.until?.let { " until $it" } ?: "")
@@ -376,6 +390,7 @@ private fun StepRow(
                     fontWeight = FontWeight.Medium,
                     color = if (kept) cs.onSurface else cs.onSurfaceVariantSummary,
                 )
+                l.icon?.let { ic -> Image(remember(ic) { ic.crop.asImageBitmap() }, null, Modifier.size(24.dp).clip(RoundedCornerShape(6.dp))) }
                 Value(if (expanded) "−" else "+")
             }
             l.warn?.let { Text(it, fontSize = 12.sp, color = Palette.stopped) }
@@ -390,6 +405,10 @@ private fun StepRow(
                 color = cs.onSurfaceVariantSummary,
             )
             if (kept) {
+                if (l.icon != null) {
+                    var typed by remember(i) { mutableStateOf(l.iconName.orEmpty()) }
+                    AvsField(value = typed, onValueChange = { typed = it; onIconName(it) }, placeholder = tr(S.automation_icon_name), title = tr(S.automation_icon_name), singleLine = true)
+                }
                 if (check == null) {
                     Text(
                         tr(S.teach_review_add_a_checkpoint_agent_verifies),
@@ -437,14 +456,15 @@ private fun StepRow(
     }
 }
 
-private fun save(ctx: Context, r: Teach.Result, name: String, steps: String, params: Int, keep: Set<Int>) {
+private fun save(ctx: Context, r: Teach.Result, name: String, stepsText: String, params: Int, keep: Set<Int>, lines0: List<TeachLine>) {
     val app = r.app ?: return
+    val steps = Teach.keepIcons(app, stepsText, lines0.filterIndexed { i, _ -> i in keep }, com.kilon.agentvscreen.api.Agents.ofSession(r.session))
     VScreenMap.saveSegment(app, name, steps, r.start, com.kilon.agentvscreen.api.Agents.ofSession(r.session), taught = true,
         asked = (r.ask ?: r.askId?.let { UserAsk.byId(it) })?.key?.let { Teach.askedOf(it) }
             ?: r.purpose?.trim()?.takeIf { it.isNotEmpty() }?.let { "$it:${r.name.orEmpty()}" })
     Teach.sheet(r, keep)?.let { VScreenMap.savePicture(app, name, it); it.recycle() } ?: VScreenMap.pictureFile(app, name)?.delete()
     if (r.askId != null || r.ask != null) {
-        val lines = JSONArray(r.lines.withIndex().filter { it.index in keep }.map { it.value.why })
+        val lines = JSONArray(lines0.withIndex().filter { it.index in keep }.map { it.value.why })
         Teach.deliver(ctx, r, JSONObject().put("kind", "teach").put("name", name).put("app", app).put("steps", steps)
             .put("params", params).put("described", lines))
     }

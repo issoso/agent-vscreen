@@ -205,6 +205,9 @@ automation_every	ui	间隔	Every	毎	Cada	間隔	간격	Intervalle	A cada	Инт
 automation_for	ui	（为 {0}）	 (for {0})	（{0}用）	 (para {0})	（為 {0}）	 ({0}용)	 (pour {0})	 (para {0})	 (для «{0}»)	 (untuk {0})
 automation_human	ui	拟人	Human pacing	人間らしい間隔	Ritmo humano	仿人	사람처럼	Rythme humain	Ritmo humano	Естественный темп	Ritme manusia
 automation_human_pacing	ui	用仿人节奏	Human pacing	人間らしいペース	Ritmo similar al humano	使用仿人節奏	사람처럼 자연스러운 속도로 실행	Imiter le rythme d’une personne	Usar um ritmo semelhante ao humano	Действовать в темпе человека	Ritme manusia
+automation_icon_name	ui	图标名称	Icon name	アイコン名	Nombre del icono	圖示名稱	아이콘 이름	Nom de l’icône	Nome do ícone	Название значка	Nama ikon
+automation_icon_stale	ui	已认不出，需重新示范	No longer recognized. Show it again	認識できません。もう一度お手本を見せてください	Ya no se reconoce. Muéstralo de nuevo	已認不出，需重新示範	더 이상 인식되지 않습니다. 다시 보여 주세요	N’est plus reconnue. Montrez-la à nouveau	Não é mais reconhecido. Mostre de novo	Больше не распознаётся. Покажите ещё раз	Tidak lagi dikenali. Tunjukkan lagi
+automation_icon_used_by	ui	这些示教用到它，删除后将无法运行：{0}	Used by these routines, which will stop working: {0}	次のお手本で使用中です。削除すると実行できなくなります：{0}	Lo usan estas rutinas, que dejarán de funcionar: {0}	這些示範流程會用到它，刪除後將無法執行：{0}	다음 루틴에서 사용 중이며 삭제하면 실행할 수 없습니다: {0}	Utilisée par ces routines, qui ne fonctionneront plus : {0}	Usado por estas rotinas, que deixarão de funcionar: {0}	Используется в сценариях, которые перестанут работать: {0}	Dipakai oleh rutinitas ini, yang tidak akan berfungsi lagi: {0}
 automation_interval	ui	按间隔	Interval	間隔	Por intervalo	依間隔	일정 간격	Par intervalle	Intervalo	С интервалом	Interval
 automation_keep_ready_for	ui	每次保持	Keep ready for	準備を保つ時間	Mantener listo durante	每次維持	매회 준비 상태 유지 시간	Durée de disponibilité	Manter disponível por	Время готовности	Tetap siap selama
 automation_less	ui	减少	Less	少なく	Menos	減少	줄이기	Diminuer	Diminuir	Уменьшить	Kurangi
@@ -850,6 +853,7 @@ kept_recall_bare	agent		The saved before steps failed before your steps ran. Use
 kept_recall_done_note	agent		A step in {0} worked only after a change. Keep the fix with note <how> to see it again on entering the app or page.
 kept_recall_field	agent		Reading the same region? Ask the user to confirm it with ask --field "<question>". Once you get field.id, reread it with look --field <id> in the same session on the same virtual display for up to 10 minutes.
 kept_recall_head	agent	【经验】以前记下的，先用（全部：note）：	[Kept] Kept before, use it first (all: note): 
+kept_recall_icons	agent	图标 {0}	icons {0}
 kept_recall_lessons	agent	示教和段 {0}	lessons and segments {0}
 kept_recall_more	agent	（还有 {0} 条）	 ({0} more)
 kept_recall_note_count	agent	经验 {0} 条	{0} notes
@@ -874,6 +878,7 @@ kept_share_from	ui	来源：{0}	Source: {0}	作成元：{0}	Origen: {0}	來源�
 kept_share_from_file	ui	从文件导入	Import from file	ファイルからインポート	Importar desde archivo	從檔案匯入	파일에서 가져오기	Importer depuis un fichier	Importar de um arquivo	Импортировать из файла	Impor dari file
 kept_share_habit_conflict	ui	同名习惯只保留本机的。	Conflicting habits keep the local version.	競合する習慣は端末のものだけを残します。	Si hay hábitos en conflicto, se conserva solo la versión local.	同名習慣只保留本機版本。	이름이 같은 습관은 이 휴대전화에 있는 항목만 유지합니다.	Si deux habitudes portent le même nom, seule celle de ce téléphone est conservée.	Para hábitos com o mesmo nome, só será mantida a versão deste celular.	Если названия привычек совпадают, сохраняется только версия с этого телефона.	Kebiasaan yang berkonflik hanya menyimpan versi lokal.
 kept_share_hidden	ui	已隐去 {0} 处疑似密钥或联系方式	{0} items that look like keys or contact details were hidden	キーや連絡先らしき {0} 件を伏せました	Se ocultaron {0} elementos que parecen claves o datos de contacto	已隱藏 {0} 處疑似金鑰或聯絡方式	키나 연락처로 추정되는 정보 {0}곳을 가렸습니다.	Éléments masqués car ils ressemblent à des clés ou à des coordonnées : {0}	Foram ocultados {0} itens que parecem chaves ou informações de contato	Скрыто фрагментов, похожих на ключи или контактные данные: {0}	{0} item yang menyerupai kunci atau informasi kontak disembunyikan
+kept_share_icons_to_show	ui	{0} 个图标需重新示范	{0} icons need to be shown again	{0} 個のアイコンはもう一度お手本が必要です	{0} iconos deben mostrarse de nuevo	{0} 個圖示需重新示範	아이콘 {0}개를 다시 보여 주어야 합니다	Icônes à montrer à nouveau : {0}	Ícones a mostrar de novo: {0}	Значков, которые нужно показать заново: {0}	{0} ikon perlu ditunjukkan lagi
 kept_share_import	ui	导入	Import	インポート	Importar	匯入	가져오기	Importation	Importar	Импорт	Impor
 kept_share_import_title	ui	导入 {0} 个应用的内容	Import content for {0} apps	{0} 個のアプリの内容をインポート	Importar contenido de {0} aplicaciones	匯入 {0} 個應用程式的內容	앱 {0}개의 콘텐츠 가져오기	Importation de contenu pour {0} applis	Importar conteúdo de {0} apps	Импорт данных · Приложений: {0}	Impor konten untuk {0} aplikasi
 kept_share_keep_both	ui	保留两份	Keep both	両方残す	Conservar ambos	保留兩份	둘 다 유지	Garder les deux	Manter ambos	Сохранить обе версии	Simpan keduanya
@@ -2123,8 +2128,13 @@ vscreen_act_got_after_round	agent	{0} 第 {1} 次后等到 {2}	{0} got {2} after
 vscreen_act_human_pacing_is_on_a	agent	仿人节奏开着：每个动作前随机停一下，点击略偏、按住时长和滑动有波动，打字分小段	Human pacing is on: a random pause before each action, taps slightly off-centre, varied holds and swipes, typing in small pieces
 vscreen_act_icon_found	agent	在 ({1},{2}) 找到图标「{0}」	found icon "{0}" at ({1},{2})
 vscreen_act_icon_gone	agent	图标「{0}」已消失	icon "{0}" is gone
-vscreen_act_icon_not_found	agent	画面上没有匹配到图标「{0}」	icon "{0}" was not matched on screen
-vscreen_act_icon_not_saved	agent	应用 {1} 还没有保存图标「{0}」（先用 ask --area 框选，再 note icon {0} x1,y1,x2,y2 保存）	app {1} has no saved icon "{0}" (use ask --area, then note icon {0} x1,y1,x2,y2)
+vscreen_act_icon_its_row	agent	。它在「{0}」那一行，先把那一行滚到屏幕上	. It belongs to the row "{0}": scroll that row into view first
+vscreen_act_icon_looks_different	agent	图标「{0}」应该在这一页，但现在的样子和保存时不同（换了主题、状态变了或应用改版），没点。看【现在】找到它，再 note icon {0} #编号 重新保存	icon "{0}" should be on this page but looks different from when it was saved (another theme, another state or a redesign); nothing was tapped. Find it in [Now] and save it again with note icon {0} #N
+vscreen_act_icon_no_words_kept	agent	图标「{0}」是旧版本保存的，没有记下它属于哪一行，现在在别的位置看到一样的：{1}，没点。确认后用 note icon {0} #编号 重新保存	icon "{0}" was saved by an older version without the row it belongs to, and the same picture is now somewhere else: {1}; nothing was tapped. Check it and save it again with note icon {0} #N
+vscreen_act_icon_not_found	agent	屏幕上没有图标「{0}」，没点	icon "{0}" is not on the screen; nothing was tapped
+vscreen_act_icon_not_saved	agent	应用 {1} 还没有保存图标「{0}」：look 后 note icon {0} #编号，或 ask --area 请用户框出来	app {1} has no saved icon "{0}": look, then note icon {0} #N, or ask --area to have the user box it
+vscreen_act_icon_other_words	agent	图标「{0}」保存时旁边是「{1}」，现在这个位置旁边的字变了：{2}。可能已经是另一项，没点。确认是它就按编号或坐标点；按钮固定、只是旁边的字会变时，再 note icon {0} #编号 保存一次	icon "{0}" was saved beside "{1}", and the words at that place are others now: {2}. It may be another item; nothing was tapped. If it is the right one, tap it by number or point; for a fixed button whose neighbouring words change, save it once more with note icon {0} #N
+vscreen_act_icon_several	agent	有 {1} 处和图标「{0}」一样，分不清是哪一个，没点：{2}。用编号或坐标点要的那个	{1} places look the same as icon "{0}" and it cannot be told which is meant; nothing was tapped: {2}. Tap the one you mean by its number or point
 vscreen_act_icon_still_visible	agent	图标「{0}」仍在画面上	icon "{0}" is still visible on screen
 vscreen_act_if_not_within	agent	{0} if {1}：{2} 内没有，	{0} if {1}: not within {2}, 
 vscreen_act_if_yes	agent	{0} if {1}：成立（{2}）	{0} if {1}: yes ({2})
@@ -2200,6 +2210,7 @@ vscreen_act_screen_reading_did_not_keep	agent	读屏没跟上（OCR 忙），没
 vscreen_act_screen_reading_did_not_keep_2	agent	读屏没跟上，没读到动作后的画面	screen reading did not keep up; no post-action reading was obtained
 vscreen_act_scrolled	agent	向 {0} 滚动	scrolled {0}
 vscreen_act_segment_has_only_there_is	agent	段“{0}”只有 {1} 步，没有第 {2} 步	Segment "{0}" has only {3}, there is no step {2}
+vscreen_act_segment_needs_icons	agent	「{0}」用到的图标这台手机上没有，没有开始：{1}。look 后用 note icon <名字> #编号 补上，或请用户重新示范	"{0}" taps icons this phone does not have, so it was not started: {1}. Save them with note icon <name> #N after a look, or ask the user to show it again
 vscreen_act_segment_takes_values_missing_use	agent	段“{0}”要填 {1} 个参数（缺 {2}）：use {0} {3}，有空格的用引号	Segment "{0}" takes {1} values (missing {2}): use {0} {3}; quote values with spaces
 vscreen_act_sent_characters_by_no_focused	agent	按 {0} 发了 {1} 个字；没有获得焦点的输入框	sent {1} characters by {0}; no focused input box
 vscreen_act_sent_characters_by_no_input	agent	按 {0} 发了 {1} 个字；读不到输入框（网页或自绘的界面），确认不了字落在哪，看截图核对	sent {1} characters by {0}; no input box could be read (a web page or self-drawn screen), so where the text landed is unconfirmed: check the screenshot
@@ -2297,7 +2308,8 @@ vscreen_args_is_too_small_allowed	agent	--{0} {1} 太小（可用 {2}–{3}）	-
 vscreen_args_write_a_duration_as_500ms	agent	时长写成 500ms / 5s / 30m / 2h（不带单位就是毫秒）：{0}	write a duration as 500ms / 5s / 30m / 2h (no unit means milliseconds): {0}
 vscreen_args_write_as_x1_y1_x2	agent	{0} 写成 x1,y1,x2,y2（收到 {1}）	write {0} as x1,y1,x2,y2 (got {1})
 vscreen_ask_a_question_has_at_most	agent	问题最多 200 字	a question has at most 200 characters
-vscreen_ask_area_crop_saved	agent	，已裁剪区域小图：{0}（若为纯图标按钮，可用 note icon <名字> {1},{2},{3},{4} [说明] 保存，下次直接 tap icon:<名字> 或 wait icon:<名字>）	, cropped preview: {0} (for a textless icon, save with note icon <name> {1},{2},{3},{4} [desc], then tap icon:<name> or wait icon:<name>)
+vscreen_ask_area_crop	agent	，区域小图：{0}	, cropped preview: {0}
+vscreen_ask_area_number	agent	，编号 #{0}（没有文字的按钮可用 note icon <名字> #{0} 保存，以后 tap icon:<名字>）	, number #{0} (keep a textless button with note icon <name> #{0}, then tap icon:<name>)
 vscreen_ask_ask_question_point_area_choose	agent	ask "问题" [--point|--area|--field|--choose "甲|乙"|--text]	ask "question" [--point|--area|--field|--choose "A|B"|--text]
 vscreen_ask_choose_takes_2_to_8	agent	--choose 给 2 到 8 个选项，用 | 隔开	--choose takes 2 to 8 options separated by |
 vscreen_ask_from_session	agent	来自会话 {0}	from session {0}
@@ -2453,6 +2465,7 @@ vscreen_handoff_the_command_ran_but_the	agent	命令执行了，但这个应用�
 vscreen_handoff_the_screen_is_gone	agent	副屏已经不在了	The screen is gone
 vscreen_handoff_the_system_does_not_allow	agent	系统不允许移到主屏（{0}），请用“接管”在这里操作	The system does not allow moving it to the main screen ({0}); use "Take over" to operate it here
 vscreen_handoff_the_system_s_notification_switch	agent	系统的通知开关（appops POST_NOTIFICATION）是拒绝/忽略	The system's notification switch (appops POST_NOTIFICATION) is deny/ignore
+vscreen_helpers_buttons_without_words	agent	没有文字的按钮：	buttons without words: 
 vscreen_helpers_characters_in_all	agent	…（这条共 {0} 字）	… ({0} characters in all)
 vscreen_helpers_collected_from_the_current_position	agent	是从当前位置往下收集的，这一页上面还有内容没有收（要从头收：collect --from-top）	collected from the current position down; there is more above that was not collected (from the top: collect --from-top)
 vscreen_helpers_color_spots_found_locally_by	agent	色块（本地按颜色找的，不是识别；tap 用括号里的坐标）	Color spots (found locally by color, not recognized; tap the coordinates in brackets)
@@ -2516,13 +2529,25 @@ vscreen_notes_human_pacing_is_off_for	agent	{0} 的仿人节奏已关（单段�
 vscreen_notes_human_pacing_on_note_human	agent	；仿人节奏：开（note human off 关）	; human pacing: on (note human off)
 vscreen_notes_icon_bad_size	agent	图标框选尺寸过小（至少 12px）或过大（不超过屏幕 2/3）	icon crop is too small (min 12px) or too large (max 2/3 of screen)
 vscreen_notes_icon_deleted	agent	已删除图标「{0}」	Deleted icon "{0}"
-vscreen_notes_icon_saved	agent		Saved icon "{0}" for {1}. Matched icons appear in future [Now] element lists; use tap icon:{0}, until icon:{0}, or if icon:{0} in act/routines.
-vscreen_notes_icon_usage	agent	用法：note icon <名字> <x1,y1,x2,y2> [用途说明]	Usage: note icon <name> <x1,y1,x2,y2> [description]
-vscreen_notes_icons_header	agent	图标（look 自动识别，act 用 tap icon:名 / until icon:名）：	Icons (auto-matched in look; act uses tap icon:<name> / until icon:<name>):
+vscreen_notes_icon_has_words	agent	#{0} 有文字 {1}，直接按文字点即可，不用存成图标	#{0} has words, {1}: tap it by them, there is no need to save it as an icon
+vscreen_notes_icon_in_use	agent	图标「{0}」还在被使用：{1}。先改写或删除这些步骤	icon "{0}" is still used by: {1}. Rewrite or delete those steps first
+vscreen_notes_icon_name_taken	agent	已经有叫「{0}」的图标了，换个名字	there is already an icon called "{0}"; choose another name
+vscreen_notes_icon_plain	agent	这一块几乎是纯色，以后认不出来。框住图案本身再存	that area is almost one colour and could not be recognised later. Box the drawing itself
+vscreen_notes_icon_renamed	agent	图标「{0}」改名为「{1}」，用到它的步骤已一起改	Icon "{0}" is now called "{1}", in the steps that use it too
+vscreen_notes_icon_replaced_in	agent	这些步骤现在用新的图标：{0}。	 These steps now use the new picture: {0}.
+vscreen_notes_icon_row	agent	（在「{0}」那一行）	 (in the row "{0}")
+vscreen_notes_icon_saved	agent	已为 {1} 保存图标「{0}」，之后用 tap icon:{0}、until icon:{0} 或 if icon:{0}。	Saved icon "{0}" for {1}. Use tap icon:{0}, until icon:{0} or if icon:{0} from now on.
+vscreen_notes_icon_stale	agent	（多次没认出，需重新保存）	 (not recognised several times: save it again)
+vscreen_notes_icon_told_by	agent	按「{0}」这一行辨认。	 It is told apart by its row, "{0}".
+vscreen_notes_icon_usage	agent	用法：note icon <名字> <#编号 | x1,y1,x2,y2> [用途说明]；改名：note icon <新名字> icon:<旧名字>	Usage: note icon <name> <#N | x1,y1,x2,y2> [description]; rename: note icon <new name> icon:<old name>
+vscreen_notes_icon_used_by	agent	，用于 {0}	, used by {0}
+vscreen_notes_icons_full	agent	这个应用已有 {0} 个图标，都在使用中。先删掉不用的段或图标	this app already has {0} icons, all in use. Delete a segment or an icon that is not needed first
+vscreen_notes_icons_header	agent	图标（用 tap icon:名字 / until icon:名字）：	Icons (tap icon:<name> / until icon:<name>):
 vscreen_notes_keep_list_keep_off_name	agent	keep（列表）| keep off <名字|all>。开始盯守用 act --stop "条件" --keep notify|wake [--for 1h]	keep (list) | keep off <name|all>. Start a watch with act --stop "condition" --keep notify|wake [--for 1h]
 vscreen_notes_keep_off_name_all	agent	keep off <名字|all>	keep off <name|all>
 vscreen_notes_kept_as_note_the_next	agent	已记到 {0} 第 {1} 条（下次 launch 它会列出来）	Kept as {0} note {1} (the next launch lists it)
 vscreen_notes_kept_s_steps_every_act	agent	已记 {0} 的{1}步骤：{2}。之后每段带步骤或 --watch 的 act 会{3}做它（--bare 跳过；不带步骤的 act 只看，不做）	Kept {0}'s {4} steps: {2}. Every act with steps or --watch now runs them {5} (--bare skips them; act without steps only looks)
+vscreen_notes_lacks_icons	agent	，缺图标 {0}	, lacks {0}
 vscreen_notes_lesson_thumbnails_note_show	agent	（有示教缩略图：note show {0}）	 (lesson thumbnails: note show {0})
 vscreen_notes_lesson_thumbnails_numbers_are_step	agent	示教缩略图（数字是步骤序号，红圈是点的位置，最后一格是结束时）：{0}	Lesson thumbnails (numbers are step numbers, red rings are taps, the last cell is the end): {0}
 vscreen_notes_lesson_thumbnails_the_steps_were	agent	示教缩略图（步骤后来改写过，图是改写前录的，序号可能对不上）：{0}	Lesson thumbnails (the steps were rewritten later; the picture is from before, numbers may not match): {0}
@@ -3025,6 +3050,7 @@ vscreen_teach_do_it_once_on_the	agent	在副屏上做一遍，做完点“完成
 vscreen_teach_down	agent	下	down
 vscreen_teach_dragged_through_points	agent	拖动，经过 {0} 个点	dragged through {0} points
 vscreen_teach_held	agent	长按	held
+vscreen_teach_icon	ui	图标	icon	アイコン	icono	圖示	아이콘	icône	ícone	значок	ikon
 vscreen_teach_left	agent	左	left
 vscreen_teach_no_change_was_read_afterwards	agent	之后画面上没读到变化	no change was read afterwards
 vscreen_teach_no_change_was_read_afterwards_2	agent	之后画面上没读到变化：可能点空了，可以不勾这一步	no change was read afterwards: it may have missed; you can untick it

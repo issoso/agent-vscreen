@@ -21,8 +21,8 @@ object Pictures {
         ASK(1600, 85),
         /** A lesson's contact sheet, kept with the lesson. */
         LESSON(0, 75),
-        /** A saved visual icon crop used for template matching (`note icon`). */
-        ICON(96, 92),
+        /** A saved icon ([IconLook] compares it with the screen, so an ordinary one is kept at its own size). */
+        ICON(192, 95),
         /** A task's small frame in the app's 记录 (TaskLog). */
         THUMB(240, 70),
         /** 1.4.0-beta6 (rainbow: the opened frame was blurred, kept at 240 px): a task's frame, opened full screen. */

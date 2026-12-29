@@ -580,6 +580,7 @@ fun AppRoutinesPage(pkg: String) {
     var noteDetail by remember { mutableStateOf<Pair<String, VScreenMap.Note>?>(null) }
     var habitDetail by remember { mutableStateOf<HabitItem?>(null) }
     var deleteIconTarget by remember { mutableStateOf<VScreenMap.IconMark?>(null) }
+    var renameIconTarget by remember { mutableStateOf<VScreenMap.IconMark?>(null) }
 
     val appLabel by produceState(pkg, pkg) {
         value = withContext(Dispatchers.IO) {
@@ -692,7 +693,7 @@ fun AppRoutinesPage(pkg: String) {
                             value = withContext(Dispatchers.IO) { VScreenMap.iconBitmap(pkg, ic.name)?.asImageBitmap() }
                         }
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                            Modifier.fillMaxWidth().clickable { renameIconTarget = ic }.padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
@@ -704,9 +705,10 @@ fun AppRoutinesPage(pkg: String) {
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("icon:${ic.name}", fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                if (ic.note.isNotBlank()) {
-                                    Text(ic.note, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(ic.name, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val said = listOf(if (ic.stale) tr(S.automation_icon_stale) else "", ic.note).filter { it.isNotBlank() }.joinToString(" · ")
+                                if (said.isNotEmpty()) {
+                                    Text(said, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             LinkButton(compact = true, onClick = { deleteIconTarget = ic }) {
@@ -745,11 +747,34 @@ fun AppRoutinesPage(pkg: String) {
     NoteDetailSheet(noteDetail, onDismiss = { noteDetail = null }, onChanged = { app.bump() })
     HabitDetailSheet(habitDetail, onDismiss = { habitDetail = null }, onChanged = { app.bump() })
 
+    renameIconTarget?.let { ic ->
+        var to by remember(ic) { mutableStateOf(ic.name) }
+        fun clean() = VScreenMap.iconName(to.filter { it !in ";；\"'“”{}|,，" })
+        GlassDialog(
+            onDismissRequest = { renameIconTarget = null },
+            title = { DialogTitle(tr(S.automation_icon_name)) },
+            text = { AvsField(value = to, onValueChange = { to = it }, placeholder = tr(S.automation_icon_name), singleLine = true) },
+            confirmButton = {
+                LinkButton(enabled = clean().isNotEmpty() && icons.none { it !== ic && it.name.equals(clean(), ignoreCase = true) }, onClick = {
+                    val name = clean(); renameIconTarget = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) { VScreenMap.renameIcon(pkg, ic.name, name) }
+                        app.bump()
+                    }
+                }) { Text(tr(S.automation_save)) }
+            },
+            dismissButton = { LinkButton(onClick = { renameIconTarget = null }) { Text(tr(S.app_picker_cancel)) } },
+        )
+    }
+
     deleteIconTarget?.let { ic ->
         GlassDialog(
             onDismissRequest = { deleteIconTarget = null },
             title = { DialogTitle(tr(S.automation_delete_icon, ic.name)) },
-            text = { Text(ic.note.ifBlank { "icon:${ic.name}" }, fontSize = 13.5.sp) },
+            text = {
+                val users = remember(ic) { VScreenMap.iconUsers(pkg, ic.name).map { when (it) { "before" -> tr(S.automation_before); "after" -> tr(S.automation_after); else -> it } } }
+                Text(if (users.isEmpty()) ic.note.ifBlank { ic.name } else tr(S.automation_icon_used_by, users.joinToString(tr(S.automation_list_sep))), fontSize = 13.5.sp)
+            },
             confirmButton = {
                 LinkButton(onClick = {
                     deleteIconTarget = null

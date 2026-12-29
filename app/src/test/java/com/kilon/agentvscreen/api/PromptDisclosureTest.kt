@@ -186,7 +186,7 @@ class PromptDisclosureTest {
         }
 
         val helpNote = CommandSpec.helpFor("note")!!
-        for (needle in listOf("icon <name> x1,y1,x2,y2", "delete icon:<name>")) {
+        for (needle in listOf("icon <name> #N|x1,y1,x2,y2", "icon <new name> icon:<old>", "delete icon:<name>")) {
             assertTrue("L2 help note missing '$needle'", helpNote.contains(needle))
         }
 

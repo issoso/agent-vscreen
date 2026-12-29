@@ -147,7 +147,7 @@ fun KeptSharePage() {
 
     pending?.let { p -> ImportDialog(p, onDone = { r ->
         pending = null; again++; app.bump()
-        host.say(tr(S.kept_share_done, r.added + r.renamed, r.replaced, r.skipped + r.same + r.full + p.dropped))
+        host.say(tr(S.kept_share_done, r.added + r.renamed, r.replaced, r.skipped + r.same + r.full + p.dropped) + if (r.icons > 0) " · " + tr(S.kept_share_icons_to_show, r.icons) else "")
     }, onCancel = { pending = null }) }
 }
 

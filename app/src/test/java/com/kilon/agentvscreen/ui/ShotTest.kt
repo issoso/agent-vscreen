@@ -428,6 +428,41 @@ class RequestCardShotTest {
     }
 }
 
+/** One app's kept things with icons, and the dialog that names one (only when AVS_SHOTS is set). */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = android.app.Application::class, qualifiers = "w411dp-h891dp-xxhdpi")
+class IconsShotTest {
+    @Test fun icons() {
+        val out = System.getenv("AVS_SHOTS") ?: return
+        animateLook = false; Glass.blurOk = false
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        com.kilon.agentvscreen.host.AppLogger.init(app); com.kilon.agentvscreen.api.ApiConfig.init(app)
+        com.kilon.agentvscreen.core.VScreenMap.init(app)
+        val a = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup().get()
+        val pkg = "com.example.mall"
+        fun icon(name: String, color: Int, note: String) = com.kilon.agentvscreen.core.VScreenMap.saveIcon(pkg, name, com.kilon.agentvscreen.cmd.IconDraft(
+            Bitmap.createBitmap(90, 90, Bitmap.Config.ARGB_8888).also { b -> Canvas(b).apply { drawColor(color); drawCircle(45f, 45f, 20f, android.graphics.Paint().apply { this.color = -1; strokeWidth = 8f; style = android.graphics.Paint.Style.STROKE }) } },
+            android.graphics.Rect(0, 0, 90, 90), 1080, 2400, null, false, null, null), note)
+        icon("购物车", 0xff2f7bff.toInt(), ""); icon("图标1", 0xffff7a2f.toInt(), "右上角的更多")
+        repeat(3) { com.kilon.agentvscreen.core.VScreenMap.iconAsked(pkg, "图标1", false) }
+        // Read once here: the test runner's picture decoder may not be started from the page's own threads.
+        com.kilon.agentvscreen.core.VScreenMap.iconBitmap(pkg, "购物车")!!.recycle()
+        com.kilon.agentvscreen.core.VScreenMap.saveSegment(pkg, "看购物车", "tap icon:购物车 until text:结算")
+        val host = java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(AppHost::class.java)) { _, _, _ -> null } as AppHost
+        a.setContent { AvsTheme {
+            val stack = top.yukonga.miuix.kmp.nav.core.rememberNavBackStack<Route>(Route.Main)
+            androidx.compose.runtime.CompositionLocalProvider(LocalHost provides host, LocalNav provides Nav(stack) {}, LocalApp provides androidx.compose.runtime.remember { AppState() }) {
+                top.yukonga.miuix.kmp.basic.Scaffold { _ -> AppRoutinesPage(pkg) }
+            }
+        } }
+        repeat(40) { ShadowLooper.idleMainLooper(); Thread.sleep(30) }
+        val v = a.window.decorView
+        val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(b))
+        FileOutputStream(File(out, "routines-icons.png")).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+}
+
 /** Pure native Miuix TeachReview visual audit screenshot (only when AVS_SHOTS is set). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -453,7 +488,10 @@ class TeachReviewShotTest {
                     app = "com.android.settings",
                     lines = listOf(
                         com.kilon.agentvscreen.cmd.TeachLine(head = "tap \"WLAN\"", until = null, why = "点「WLAN」", kind = "tap"),
-                        com.kilon.agentvscreen.cmd.TeachLine(head = "tap icon:浇水", until = null, why = "点 icon:浇水", kind = "tap"),
+                        com.kilon.agentvscreen.cmd.TeachLine(head = "tap icon:图标1", until = null, why = "点「图标1」", kind = "tap", iconName = "图标1",
+                            icon = com.kilon.agentvscreen.cmd.IconDraft(Bitmap.createBitmap(90, 90, Bitmap.Config.ARGB_8888).also { b ->
+                                Canvas(b).apply { drawColor(0xff2f7bff.toInt()); drawCircle(45f, 45f, 20f, android.graphics.Paint().apply { color = -1; strokeWidth = 8f; style = android.graphics.Paint.Style.STROKE }) }
+                            }, android.graphics.Rect(0, 0, 90, 90), 1080, 2400, null, false, null, null)),
                         com.kilon.agentvscreen.cmd.TeachLine(head = "type", until = null, why = "输入 Wi-Fi 名称", kind = "type", typed = "HomeWiFi"),
                     ),
                 )
@@ -485,6 +523,14 @@ class TeachReviewShotTest {
         val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
         v.draw(Canvas(b))
         FileOutputStream(File(out, "teach-review-routine.png")).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // The step with the icon opened: its name can be changed.
+        val d = a.resources.displayMetrics.density
+        val t = android.os.SystemClock.uptimeMillis()
+        listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP).forEach { op ->
+            v.dispatchTouchEvent(android.view.MotionEvent.obtain(t, t + 40, op, 180 * d, 250 * d, 0)); ShadowLooper.idleMainLooper() }
+        repeat(20) { ShadowLooper.idleMainLooper(); Thread.sleep(30) }
+        v.draw(Canvas(b))
+        FileOutputStream(File(out, "teach-review-icon.png")).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 }
 

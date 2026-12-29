@@ -140,9 +140,10 @@ internal fun VScreenOffloadHandler.collectedAsk(ask: UserAsk.Ask, args: OffloadA
                 } else null
             }.getOrNull()
             cropRef?.let { data.put("crop", it) }
-            val cropNote = cropRef?.let {
-                tr(S.vscreen_ask_area_crop_saved, it, r.left, r.top, r.right, r.bottom)
-            } ?: ""
+            // What was boxed gets a number like anything else on the list, so it can be tapped or kept by it.
+            val num = d?.let { runCatching { numberBoxed(session, it, r) }.getOrNull() }
+            num?.let { data.put("n", it) }
+            val cropNote = (cropRef?.let { tr(S.vscreen_ask_area_crop, it) } ?: "") + (num?.let { tr(S.vscreen_ask_area_number, it) } ?: "")
             tr(S.vscreen_ask_the_user_boxed, r.left, r.top, r.right, r.bottom) +
                 (if (inside.isNotEmpty()) tr(S.vscreen_ask_holding) + inside.take(12).joinToString(" ") { "#${it.n}「${it.text.take(20)}」" } else "") +
                 cropNote
@@ -154,6 +155,21 @@ internal fun VScreenOffloadHandler.collectedAsk(ask: UserAsk.Ask, args: OffloadA
     val note = if (reply.optBoolean("moved")) tr(S.vscreen_ask_the_user_scrolled_the_screen) else ""
     data.put("message", said + note)
     return ok(args, data)
+}
+
+/** The number for the box [r] the user dragged: the listed wordless thing it is, else a new one kept with its picture. */
+private fun VScreenOffloadHandler.numberBoxed(session: String, d: com.kilon.agentvscreen.core.VScreenDisplay, r: Rect): Int? {
+    val key = memoryOf(session)
+    val listed = synchronized(VScreenOffloadHandler.lastElements) { VScreenOffloadHandler.lastElements[key] }?.takeIf { it.generation == d.generation }
+    listed?.let { SavedIcon.elementOf(it.list, r) }?.let { return it.n }
+    val sn = snapshot(d)
+    val frame = sn.frame ?: return null
+    if (r.width() > frame.width * 2 / 3 || r.height() > frame.height * 2 / 3) return null
+    val pkg = sn.activity?.substringBefore('/') ?: return null
+    val draft = IconDraft.of(frame, r, sn.els, pkg, sn.activity) ?: return null
+    val n = synchronized(Numbers) { Numbers.of("$session@${d.generation}").let { b -> (++b.max).also { b.labels[it] = tr(S.vscreen_report_no_text_icon) } } }
+    SavedIcon.remember(key, SavedIcon.Area(n, d.generation, pkg, draft, com.kilon.agentvscreen.core.Clock.monoMs()))
+    return n
 }
 
 /** 1.4.0-beta4 (rainbow): the user answered "说一句" instead (the question, the page or the lesson was wrong). */

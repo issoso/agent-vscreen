@@ -27,7 +27,7 @@ steps:
       scroll up|down|left|right [#N | x y] | type <text> | type+ <text> (append) | type "<text>" slow [200ms] (one character at a time) | key <name> | key ctrl+a (shortcut: ctrl/shift/alt + key) | back | enter
       Typing: type any text (Chinese, emoji too); the phone picks the way: accessibility write -> keys for ASCII -> clipboard paste (the phone writes the clipboard as the system shell and restores the user's clip, whatever is in front and whether the screen is on). Do not use your own clipboard or adb input, and do not ask the user to bring an app to the front or keep the screen on. type replaces what the box holds, type+ appends. If the box shows the text but the app did not accept it (submit says empty): type "<text>" paste (the app's own paste); for ASCII also type "<text>" keys; type "<text>" a11y uses accessibility only
       wait <condition> [or <condition>] [max duration] | wait 2s | use <segment> [values…] [from N] | check "<what to look at>" [unless <condition>] (pauses with CHECKPOINT and storyboard so you can inspect and continue via use … from N)
-      target = x y | #N (number in the last [Now] list) | icon:<name> (visual icon saved with note icon; supports +dx,+dy) | text on the screen (exact match first, then contains; a single number = tap that number on the screen)
+      target = x y | #N (number in the last [Now] list) | icon:<name> (a thing without words saved with note icon; supports +dx,+dy; refused, not guessed, when it cannot be told which one it is) | text on the screen (exact match first, then contains; a single number = tap that number on the screen)
       words may hold * (any characters; the whole text must match: *Wi-Fi* holds Wi-Fi), in text:/gone: conditions too; words@N = the N-th place from the top (@-1 the last); words +dx,+dy = the point that far beside them (an icon, a switch); coordinates may be shares of the screen, 50% 80% (same place on any screen size)
       flow: try <step> | try { steps } (not found or not as expected: skip and go on) | if <condition> [max] { … } [else { … } | else <step>] (the screen as it is, waits up to 1.5 s by default) | repeat 3 { … } | repeat [at most, max 50] { … } until <condition> (checked after each round, default 10, max 50). Braces may span lines and nest
       keys: back enter tab del space esc search menu up down left right paste copy cut page_up page_down, or the numeric keycode of a key apps get (none the phone itself takes: home, volume, media, calls)
@@ -63,10 +63,10 @@ e.g. act "tap Search; type headphones; key enter until text:All"
 
 scope: `operate` (an act with no steps, or only wait steps, needs just look) · runs in the screen queue
 
-### `note [text] | icon <name> x1,y1,x2,y2 [desc] | before "<steps>" | after "<steps>" | save <segment> "<steps>" | show <segment> | human on|off | reply quiet|full | hold on|off | delete <number|before|after|segment|icon:name>`
+### `note [text] | icon <name> #N|x1,y1,x2,y2 [desc] | icon <new name> icon:<old> | before "<steps>" | after "<steps>" | save <segment> "<steps>" | show <segment> | human on|off | reply quiet|full | hold on|off | delete <number|before|after|segment|icon:name>`
 
 keep notes for the current app (no arguments = list notes, segments, icons and before/after steps). The next launch lists them, with who wrote each and for which app version.
-icon <name> x1,y1,x2,y2 [desc]: crop and save a textless visual icon for the current app (pair with ask --area when locating game or icon-only buttons). Matched icons appear in future [Now] element lists and work in tap/until/if icon:<name>; remove with note delete icon:<name>.
+icon <name> #N [desc]: give a thing without words a name, by its number in [Now] or the number ask --area returns (a box x1,y1,x2,y2 works too). The words of its row are kept with it, so it is found again after scrolling; [Now] shows the name behind it, and tap/until/if icon:<name> use it. icon <new name> icon:<old> renames it, in the steps that use it too; note delete icon:<name> removes it.
 before / after: every act first does the before steps, and after acting and looking does the after steps (--bare skips them).
 e.g. for a picture that moves by itself (a game, a player) keep before = the steps that resume and after = the steps that pause, so it stands still while you think; for a popup shown on every visit keep before = the steps that close it.
 save: store or rewrite a segment without running it (taught lessons too); the steps are written as for act, with try / if / repeat, check, icon:<name>, * and @N; note lists each segment's full steps.
@@ -229,7 +229,7 @@ scope: `look`
 
 ### `spots [x1,y1,x2,y2] [--color <#RRGGBB>]`
 
-find color spots locally (no model), listing centers and a marked picture.
+find places without words: color spots (no model) and, with the icon detector on, buttons without words; lists them and a marked picture.
 
 - `--color <#RRGGBB>` only this color
 

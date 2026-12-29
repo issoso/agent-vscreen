@@ -28,6 +28,7 @@ import org.json.JSONObject
 internal object KeptRecall {
     const val MAX_NOTES = 3
     const val MAX_LESSONS = 4
+    const val MAX_ICONS = 6
     const val NOTE_CHARS = 80
     const val MAX_START_HINTS = 2
     /** Misses on one page, with nothing kept for the app, before a lesson is suggested. */
@@ -203,7 +204,7 @@ internal object KeptRecall {
         val m = mem(sid)
         val page = activity ?: pkg
         val out = ArrayList<String>()
-        val kept = map?.takeIf { it.notes.isNotEmpty() || it.segments.isNotEmpty() }
+        val kept = map?.takeIf { it.notes.isNotEmpty() || it.segments.isNotEmpty() || it.icons.isNotEmpty() }
         if (kept != null && m.apps.add(pkg)) entryLine(pkg, kept, activity, shown)?.let { out += it }
         if (kept != null) {
             startsHere(kept, pkg, activity, shown).filter { "$pkg|${it.name}" !in m.starts }.take(MAX_START_HINTS).forEach { s ->
@@ -275,8 +276,19 @@ internal object KeptRecall {
                 useLine(s) + (shows(s)?.let { tr(S.kept_recall_shows, it) } ?: "")
             }) + (map.segments.size - top.size).takeIf { it > 0 }?.let { tr(S.kept_recall_more, it) }.orEmpty()
         }
+        iconsLine(map, activity)?.let { parts += it }
         if (parts.isEmpty()) return null
         return tr(S.kept_recall_head) + parts.joinToString(" | ")
+    }
+
+    /** The buttons without words that have a name, those of this page first; one no longer recognised says so. */
+    private fun iconsLine(map: VScreenMap.AppMap, activity: String?): String? {
+        if (map.icons.isEmpty()) return null
+        val ranked = map.icons.sortedWith(compareByDescending<VScreenMap.IconMark> { activity != null && it.page != null && it.onPage(activity) }.thenByDescending { it.at })
+        val top = ranked.take(MAX_ICONS)
+        return tr(S.kept_recall_icons, top.joinToString(" ") { ic ->
+            "icon:${ic.name}" + (if (ic.note.isNotBlank()) "(${ScreenText.clean(ic.note, maxLen = 24)})" else "") + (if (ic.stale) tr(S.vscreen_notes_icon_stale) else "")
+        }) + (map.icons.size - top.size).takeIf { it > 0 }?.let { tr(S.kept_recall_more, it) }.orEmpty()
     }
 
     /** Stuck: names of the lessons and how many notes. */
@@ -284,6 +296,7 @@ internal object KeptRecall {
         val parts = ArrayList<String>()
         if (map.segments.isNotEmpty()) parts += map.segments.sortedByDescending { it.lastUsedAt }.take(MAX_LESSONS).joinToString(tr(S.automation_list_sep)) { useLine(it) }
         if (map.notes.isNotEmpty()) parts += tr(S.kept_recall_note_count, map.notes.size)
+        iconsLine(map, null)?.let { parts += it }
         return parts.joinToString(tr(S.agent_guide_sep))
     }
 }

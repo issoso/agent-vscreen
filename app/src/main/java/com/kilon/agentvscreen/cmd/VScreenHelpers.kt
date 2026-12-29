@@ -80,12 +80,17 @@ internal fun VScreenOffloadHandler.spotsCmd(sid: String?, args: OffloadArgs): Na
         val frame = snap.frame ?: throw ActionError("NO_FRAME", tr(S.vscreen_ask_the_screen_has_no_picture))
         val found = VScreenSpots.find(frame, region = region, color = color, limit = 120)
         val (list, textual) = filterSpotsOnText(found, snap.items.orEmpty().map { it.box }, snap.els, limit = 60)
-        if (list.isEmpty()) return@agentAction text(tr(S.vscreen_helpers_no_color_spots_found) + (region?.let { tr(S.vscreen_helpers_region_2, Report.box(it)) } ?: "") + if (textual > 0) tr(S.vscreen_helpers_on_text_were_skipped, textual) else "")
+        // Asked for what has no words: the optional icon detector looks as well (an ordinary look leaves it out).
+        val buttons = if (color != null) emptyList() else runCatching { com.kilon.agentvscreen.core.VScreenDetector.detectFrame(d.displayId, frame, snap.version) }.getOrNull().orEmpty()
+            .map { it.box }.filter { region == null || region.contains(it.centerX(), it.centerY()) }.let { detectedOnly(snap.els, it) }.map { it.box }
+        if (list.isEmpty() && buttons.isEmpty()) return@agentAction text(tr(S.vscreen_helpers_no_color_spots_found) + (region?.let { tr(S.vscreen_helpers_region_2, Report.box(it)) } ?: "") + if (textual > 0) tr(S.vscreen_helpers_on_text_were_skipped, textual) else "")
         val sb = StringBuilder(tr(S.vscreen_helpers_color_spots_found_locally_by) + (if (textual > 0) tr(S.vscreen_helpers_more_on_text_were_skipped, textual) else "") + tr(S.vscreen_helpers_text))
         list.forEachIndexed { i, sp ->
             sb.append("S${i + 1} ${sp.shape}${if (sp.hollow) tr(S.vscreen_helpers_hollow) else ""} ${VScreenSpots.hex(sp.color)} (${sp.cx},${sp.cy}) ${sp.box.width()}x${sp.box.height()}\n")
         }
-        runCatching { VScreenGame.annotate(frame, list.mapIndexed { i, sp -> VScreenGame.Label("S${i + 1}", sp.box, sp.cx to sp.cy) }) }.getOrNull()?.let { b ->
+        if (buttons.isNotEmpty()) sb.append(tr(S.vscreen_helpers_buttons_without_words)).append(buttons.withIndex().joinToString(" ") { (i, b) -> "B${i + 1} ${Report.box(b)}" }).append('\n')
+        val labels = list.mapIndexed { i, sp -> VScreenGame.Label("S${i + 1}", sp.box, sp.cx to sp.cy) } + buttons.mapIndexed { i, b -> VScreenGame.Label("B${i + 1}", b, b.centerX() to b.centerY()) }
+        runCatching { VScreenGame.annotate(frame, labels) }.getOrNull()?.let { b ->
             savePic(s, b, "spots")?.let { sb.append(tr(S.vscreen_helpers_marked_picture)).append(it).append('\n') }; b.recycle()
         }
         text(sb.toString())

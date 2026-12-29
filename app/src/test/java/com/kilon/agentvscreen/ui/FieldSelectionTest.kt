@@ -190,7 +190,7 @@ class FieldSelectionTest {
         assertEquals(CondKind.ICON, ifStep.until?.single()?.kind)
         assertEquals("背包", ifStep.until?.single()?.text)
 
-        // 2) VScreenGame.matchIcon finds shifted coloured icon and rejects disabled greyed-out copy.
+        // 2) A coloured icon is found where it moved to, and a disabled greyed-out copy is not taken for it.
         val tpl = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
         Canvas(tpl).apply {
             drawColor(Color.rgb(30, 120, 230))
@@ -201,9 +201,10 @@ class FieldSelectionTest {
             drawColor(Color.rgb(240, 240, 240))
             drawBitmap(tpl, 180f, 160f, null)
         }
-        val hit = VScreenGame.matchIcon(tpl, Rect(500, 450, 650, 600), scene)
-        assertNotNull("shifted icon must match", hit)
-        assertTrue(hit!!.first.contains(204, 184))
+        val look = com.kilon.agentvscreen.core.IconLook.of(tpl)!!
+        val hit = look.search(scene).first()
+        assertTrue("shifted icon must match: ${hit.score}", hit.score >= com.kilon.agentvscreen.core.IconLook.SAME)
+        assertEquals(Rect(180, 160, 228, 208), hit.box)
 
         val greyScene = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888)
         Canvas(greyScene).apply {
@@ -215,8 +216,8 @@ class FieldSelectionTest {
             }
             drawBitmap(g, 180f, 160f, null)
         }
-        assertNull("disabled grey icon must not falsely match active coloured icon",
-            VScreenGame.matchIcon(tpl, Rect(500, 450, 650, 600), greyScene))
+        assertTrue("disabled grey icon must not falsely match active coloured icon",
+            look.search(greyScene).none { it.score >= com.kilon.agentvscreen.core.IconLook.SAME })
 
         // 3) Calculator clean-display start guard catches leftover "30" or "12+18" even when Honor Calculator's
         // cleared display is absent from a11y and its dirty display TextView is clickable=true (tap-to-copy)!
