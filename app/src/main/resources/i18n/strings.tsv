@@ -2126,6 +2126,7 @@ vscreen_act_got_2	agent	{0} {1} → {2}；等到 {3}（{4}）	{0} {1} → {2}; g
 vscreen_act_got_3	agent	等到 {0}（{1}）	got {0} ({1})
 vscreen_act_got_after_round	agent	{0} 第 {1} 次后等到 {2}	{0} got {2} after round {1}
 vscreen_act_human_pacing_is_on_a	agent	仿人节奏开着：每个动作前随机停一下，点击略偏、按住时长和滑动有波动，打字分小段	Human pacing is on: a random pause before each action, taps slightly off-centre, varied holds and swipes, typing in small pieces
+vscreen_act_icon_elsewhere	agent	图标「{0}」不是在这一页（或这个位置）保存的，这里只是有一个一样的图案：{1}，没点。确认就是要点的那个，再按编号或坐标点	icon "{0}" was not saved on this page (or not at this place); there is only the same drawing here: {1}. Nothing was tapped. If it is the one you mean, tap it by number or point
 vscreen_act_icon_found	agent	在 ({1},{2}) 找到图标「{0}」	found icon "{0}" at ({1},{2})
 vscreen_act_icon_gone	agent	图标「{0}」已消失	icon "{0}" is gone
 vscreen_act_icon_its_row	agent	。它在「{0}」那一行，先把那一行滚到屏幕上	. It belongs to the row "{0}": scroll that row into view first

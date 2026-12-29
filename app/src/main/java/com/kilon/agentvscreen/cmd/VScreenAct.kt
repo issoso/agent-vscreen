@@ -2107,6 +2107,7 @@ private fun VScreenOffloadHandler.iconTarget(sid: String, d: VScreenDisplay, t: 
                     IconHit.Why.SEVERAL -> tr(S.vscreen_act_icon_several, mark.name, hit.places.size, places)
                     IconHit.Why.OTHER_WORDS -> tr(S.vscreen_act_icon_other_words, mark.name, mark.row?.takeIf { words } ?: "…", places)
                     IconHit.Why.NO_WORDS_KEPT -> tr(S.vscreen_act_icon_no_words_kept, mark.name, places)
+                    IconHit.Why.ELSEWHERE -> tr(S.vscreen_act_icon_elsewhere, mark.name, places)
                 }
             }
             throw StepRefused("AMBIGUOUS", said(true), systemMessage = said(false), screenExcerpts = hit.places.take(4).mapNotNull { it.words })

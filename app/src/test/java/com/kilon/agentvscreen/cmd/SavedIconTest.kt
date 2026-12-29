@@ -167,6 +167,32 @@ class SavedIconTest {
         assertTrue(SavedIcon.named(p.frame, pkg, "$pkg/.Other", p.els).none { it.icon != null })
     }
 
+    @Test fun `the same drawing on another page is not the one that was shown`() {
+        // The arrow of a settings page's title bar; the browser's front page has the same arrow at its bottom.
+        fun arrow(top: Int, els: List<El>): Page { val px = IntArray(W * H) { 0xfff4f4f8.toInt() }; draw(px, X, top, 3); return Page(Bitmap.createBitmap(px, W, H, Bitmap.Config.ARGB_8888), els) }
+        fun some(n: Int) = (1..n).map { El(it, "第$it", Rect(0, 300 + it * 100, W, 380 + it * 100), true, clickable = true) }
+        val settings = arrow(20, some(5)); val home = arrow(1480, some(5))
+        keep("back", settings, Rect(X, 20, X + SIDE, 20 + SIDE))
+        val m = VScreenMap.icon(pkg, "back")!!; val look = SavedIcon.lookOf(pkg, m, W, H)!!
+        assertTrue(SavedIcon.find(m, look, settings.frame, settings.els, act, true, true) is IconHit.At)
+        val other = SavedIcon.find(m, look, settings.frame, settings.els, "$pkg/.Home", true, true)
+        assertEquals(IconHit.Why.ELSEWHERE, (other as IconHit.Unsure).why)
+        // One activity for every page: a title bar's button does not turn up at the bottom.
+        assertEquals(IconHit.Why.ELSEWHERE, (SavedIcon.find(m, look, home.frame, home.els, act, true, true) as IconHit.Unsure).why)
+        assertTrue(SavedIcon.named(home.frame, pkg, act, home.els).none { it.icon != null })
+    }
+
+    @Test fun `only an id somebody named says which button it is`() {
+        for (id in listOf("iv_cart", "search_button", "toolbar")) assertTrue(id, SavedIcon.telling(id))
+        for (id in listOf("obfuscated", "0_resource_name_obfuscated", "kbb", "a1", "ImageView")) assertFalse(id, SavedIcon.telling(id))
+    }
+
+    @Test fun `a lesson waits for words the page did not have before`() {
+        val before = TeachSnap(pkg, listOf(El(1, "默认首页设置", Rect(100, 200, 500, 260), true, clickable = true)), "$pkg/.Home")
+        val after = TeachSnap(pkg, listOf(El(1, "设置", Rect(150, 60, 300, 130), true), El(2, "密码管理", Rect(100, 400, 500, 460), true, clickable = true)), "$pkg/.Settings")
+        assertEquals("text:密码管理", Teach.changeCond(before, after)!!.first)
+    }
+
     @Test fun `a plain patch is not an icon`() {
         val p = page(0)
         assertNull(IconDraft.of(p.frame, Rect(300, 20, 400, 120), p.els, pkg, act))

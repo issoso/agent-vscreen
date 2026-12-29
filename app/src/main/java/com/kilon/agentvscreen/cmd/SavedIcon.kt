@@ -35,6 +35,7 @@ internal sealed class IconHit {
         /** Several places look the same. */ SEVERAL,
         /** It looks right, but the words beside it are not the ones it was saved with. */ OTHER_WORDS,
         /** Saved without the words of its row, and now it is in a row somewhere else. */ NO_WORDS_KEPT,
+        /** The same drawing on another page, or a title bar's button seen elsewhere: apps use one arrow for many things. */ ELSEWHERE,
     }
 }
 
@@ -112,7 +113,13 @@ internal object SavedIcon {
 
     /** The app's id of the thing at [box], when nothing else on the page has it (a class name is not an id). */
     fun idOf(els: List<El>, box: Rect): String? = elementOf(els, box)?.takeIf { it.fromA11y && it.kind == ElKind.NO_TEXT }?.hint
-        ?.takeIf { id -> id.first().isLowerCase() && els.count { it.kind == ElKind.NO_TEXT && it.hint == id } == 1 }
+        ?.takeIf { id -> telling(id) && els.count { it.kind == ElKind.NO_TEXT && it.hint == id } == 1 }
+
+    /**
+     * An id a person gave (iv_cart, search_button). A shrunk app has one word for all of them ("obfuscated"), or a few
+     * letters that mean another thing after its next update.
+     */
+    internal fun telling(id: String) = id.first().isLowerCase() && id.length >= 5 && Regex("[a-z]{3}").containsMatchIn(id) && !id.contains("obfuscated")
 
     /** The page is a picture: next to nothing is laid out that could be read or compared. */
     fun drawn(els: List<El>): Boolean = els.count { it.fromA11y && (it.kind == ElKind.TEXT || it.clickable) } < FEW
@@ -140,6 +147,13 @@ internal object SavedIcon {
      * may be about how the icon looks).
      */
     fun find(m: VScreenMap.IconMark, look: IconLook, frame: Bitmap, els: List<El>, activity: String?, wide: Boolean, byId: Boolean = false, said: Said = Said(els)): IconHit {
+        val hit = seek(m, look, frame, els, activity, wide, byId, said)
+        if (hit !is IconHit.At) return hit
+        val barred = m.row == null && !drawn(els) && m.boxIn(frame.width, frame.height).centerY() < frame.height * TITLE_BAR && hit.box.centerY() > frame.height * TITLE_BAR * 2
+        return if (m.onPage(activity) && !barred) hit else IconHit.Unsure(listOf(IconHit.Place(hit.box, hit.words)), IconHit.Why.ELSEWHERE)
+    }
+
+    private fun seek(m: VScreenMap.IconMark, look: IconLook, frame: Bitmap, els: List<El>, activity: String?, wide: Boolean, byId: Boolean, said: Said): IconHit {
         val was = m.boxIn(frame.width, frame.height)
         fun moved(b: Rect) = abs(b.centerY() - was.centerY()) > frame.height / 50 || abs(b.centerX() - was.centerX()) > frame.width / 25
         fun wordsAt(b: Rect) = rowOf(els, b, frame.width, frame.height)?.el?.text

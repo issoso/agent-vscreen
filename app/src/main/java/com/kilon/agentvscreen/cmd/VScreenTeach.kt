@@ -784,7 +784,8 @@ internal object Teach {
         val skipN = skip.map { VScreenOcr.norm(it) }
         fun ok(t: String) = sign(t) && skipN.none { s -> s.isNotEmpty() && (VScreenOcr.norm(t).contains(s) || s.contains(VScreenOcr.norm(t))) }
         val fresh = texts(b).filter { counts(it.box, priorAt(it.text), null, newPage).ok && (newPage || VScreenOcr.norm(it.text) !in before) && ok(it.text.trim()) && unique(b, it.text.trim()) }
-            .sortedWith(compareBy({ it.box.top }, { it.box.left }))
+            // Words already part of longer ones before the step ("设置" in "默认首页设置") would be met too early on replay.
+            .sortedWith(compareBy({ e -> VScreenOcr.norm(e.text).let { t -> before.any { it.contains(t) } } }, { it.box.top }, { it.box.left }))
         fresh.firstOrNull()?.let { return "text:${it.text.trim()}" to tr(S.vscreen_teach_then_appeared, it.text.trim()) }
         if (a.pkg != null && b.pkg != null && a.pkg != b.pkg) return "app:${b.pkg}" to tr(S.vscreen_teach_then_came_to_the_front, b.pkg)
         val gone = texts(a).filter { VScreenOcr.norm(it.text) !in after && ok(it.text.trim()) && unique(a, it.text.trim()) }
