@@ -108,7 +108,7 @@ echo "sdk.dir=/path/to/android-sdk" > local.properties
 
 ## Лицензия и благодарности
 
-Проект распространяется по лицензии MIT. Встроенные модели распознавания текста (`app/src/main/assets/vscreen-ocr/`) взяты из PaddleOCR (Apache-2.0). Дополнительная модель распознавания значков без текста (`app/src/main/assets/vscreen-detector/model.onnx` и [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)) распространяется отдельным файлом данных по лицензии AGPL-3.0 и включается только с согласия пользователя.
+Проект распространяется по лицензии MIT. Встроенные модели распознавания текста (`app/src/main/assets/vscreen-ocr/`) взяты из PaddleOCR (Apache-2.0). Дополнительная модель распознавания значков без текста (`app/src/main/assets/vscreen-detector/model.onnx` и [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)) распространяется отдельным файлом данных по лицензии AGPL-3.0 и включается только с согласия пользователя. Речь в голосовом режиме определяет [Silero VAD](https://github.com/snakers4/silero-vad) (`app/src/main/assets/vscreen-voice/`, MIT).
 
 Для управления в реальном времени используется [WebRTC](https://webrtc.org) (BSD-3-Clause) в сборке [webrtc-sdk](https://github.com/webrtc-sdk/android) (MIT). Протокол Skydive изучали по исходному коду открытых клиентов [joyride-2.0](https://github.com/xy-byt/joyride-2.0), [Skydive-Android](https://github.com/Whom001x/Skydive-Android), [skyphone](https://github.com/qybaihe/skyphone), [skydive-linux-niri-dms](https://github.com/lihaoze123/skydive-linux-niri-dms), [freefall](https://github.com/colonelpanic8/freefall) и [ripcord](https://github.com/INotSleep/ripcord) (все распространяются по лицензии MIT).
 

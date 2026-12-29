@@ -108,7 +108,7 @@ echo "sdk.dir=/path/to/android-sdk" > local.properties
 
 ## 许可与致谢
 
-MIT。内置 OCR 模型（`app/src/main/assets/vscreen-ocr/`）来自 PaddleOCR（Apache-2.0）；可选无字图标检测模型（`app/src/main/assets/vscreen-detector/model.onnx` 及 [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)）为独立 AGPL-3.0 数据文件，仅在用户同意后启用。
+MIT。内置 OCR 模型（`app/src/main/assets/vscreen-ocr/`）来自 PaddleOCR（Apache-2.0）；可选无字图标检测模型（`app/src/main/assets/vscreen-detector/model.onnx` 及 [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)）为独立 AGPL-3.0 数据文件，仅在用户同意后启用。实时语音的人声检测使用 [Silero VAD](https://github.com/snakers4/silero-vad)（`app/src/main/assets/vscreen-voice/`，MIT）。
 
 实时操控使用 [WebRTC](https://webrtc.org)（BSD-3-Clause），由 [webrtc-sdk](https://github.com/webrtc-sdk/android)（MIT）打包；Skydive 协议参考了开源客户端 [joyride-2.0](https://github.com/xy-byt/joyride-2.0)、[Skydive-Android](https://github.com/Whom001x/Skydive-Android)、[skyphone](https://github.com/qybaihe/skyphone)、[skydive-linux-niri-dms](https://github.com/lihaoze123/skydive-linux-niri-dms)、[freefall](https://github.com/colonelpanic8/freefall) 与 [ripcord](https://github.com/INotSleep/ripcord)（均为 MIT）。
 

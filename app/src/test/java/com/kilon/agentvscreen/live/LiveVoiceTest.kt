@@ -126,6 +126,63 @@ class LiveVoiceTest {
         none.close()
     }
 
+    /** Takes loud pieces of [VOICE] for a voice and every other sound for a noise. */
+    private class Told8000 : LiveSpeech.Model {
+        @Volatile var closed = false
+        override fun of(chunk: FloatArray) = if (chunk.count { it > 0.2f && it < 0.28f } > chunk.size / 2) 0.95f else 0.02f
+        override fun close() { closed = true }
+    }
+    private fun knowing(block: (LiveVoice, Fed, Told8000) -> Unit) {
+        val ear = Told8000(); val m = Fed()
+        val v = LiveVoice(told, { ear }) { m }
+        try {
+            v.record(true)
+            until("the model is there") { "speech model" in v.facts }
+            block(v, m, ear)
+        } finally { v.record(false); m.closed = true; v.close(); assertTrue(ear.closed) }
+    }
+    /** All that waits; with the microphone on the last 200 ms would go on waiting. */
+    private fun LiveVoice.all(): List<Int> { record(false); val got = ArrayList<Int>(); while (behindMs > 0) { take(out); got += out.getShort(LiveVoice.PIECE).toInt() }; return got }
+
+    @Test fun aNoiseGoesOutAsSilenceAndAWordWithItsBeginning() = knowing { v, m, _ ->
+        m.feed(100, 20_000) // louder than any voice
+        until("heard") { m.pieces.isEmpty() && v.behindMs == 1_000 }
+        assertTrue("nobody spoke: $heard", heard.isEmpty())
+        v.take(out) // fades out
+        repeat(79) { v.take(out); assertEquals(0, out.getShort(LiveVoice.PIECE).toInt()) }
+        assertEquals("the last 200 ms wait: a word may begin in them", 200, v.behindMs)
+        v.take(out); assertEquals("silence meanwhile", 0, out.getShort(0).toInt()); assertEquals(200, v.behindMs)
+        m.feed(40, 8_000); m.feed(100, 20_000)
+        until("ended") { "ended" in heard }
+        val got = v.all()
+        assertEquals("every piece of the word: $got", 40, got.count { it == 8_000 })
+        assertTrue("a little of what was before it, and the pause it ended with: $got", got.count { it == 20_000 } in 1..90)
+        assertEquals("then silence again", 0, got.last())
+        assertTrue("${clips.single()?.ms}", clips.single()!!.ms >= 400)
+    }
+
+    @Test fun aClickIsNoWord() = knowing { v, m, _ ->
+        m.feed(10, 8_000); m.feed(100, 0)
+        until("over") { "ended" in heard }
+        assertEquals("heard, but nothing for the page", listOf<Live.Clip?>(null), clips.toList())
+        assertTrue("the model gets it all the same", v.all().contains(8_000))
+    }
+
+    @Test fun aFainterVoiceIsSomebodyElses() {
+        val s = LiveSpeech(Told8000())
+        repeat(60) { s.judge(0.9f, -22.0) }
+        assertTrue(s.open)
+        repeat(20) { s.judge(0.1f, -70.0) }
+        assertFalse("a pause of 600 ms ends it", s.open)
+        repeat(60) { s.judge(0.9f, -38.0) }
+        assertFalse("the television", s.open)
+        repeat(10) { s.judge(0.9f, -28.0) }
+        assertTrue("the user, a little less loud", s.open)
+        repeat(20) { s.judge(0.1f, -70.0) }
+        repeat(1_000) { s.judge(0.9f, -40.0) }
+        assertTrue("who sits further away now is heard after a while", s.open)
+    }
+
     @Test fun whatWasSaidIsALineOfItsOwn() {
         val clip = Live.Clip(1_200, listOf(20, 90, 40))
         val open = Live.added(emptyList(), Live.Line(Live.Who.USER, "", "voice-1", open = true))

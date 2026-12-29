@@ -63,13 +63,17 @@ object Live {
         /** The connection dropped and is taken up again. */
         RETURNING,
     }
-    enum class Who { USER, MODEL, NOTE }
+    enum class Who { USER, MODEL, NOTE,
+        /** What the model did on the screen between two things that were said ([Line.deeds]). */
+        DEED,
+    }
+    enum class Deed { TAP, SWIPE, TYPE, KEY, OPEN }
     /** Something said aloud: how long it took, and its shape for the eye ([bars], 0 to 100). The sound itself is not kept. */
     data class Clip(val ms: Int, val bars: List<Int>) {
         operator fun plus(o: Clip) = Clip(ms + o.ms, squeezed((bars + o.bars).map { it / 100f }))
     }
     /** [id], [open]: a line that is still being written or said. [clip]: it was said; the words come later, if at all, and under a name of their own ([heard]). [by]: the agent that asked, when it was not the user. */
-    data class Line(val who: Who, val text: String, val id: String? = null, val open: Boolean = false, val clip: Clip? = null, val by: String? = null, val heard: String? = null) {
+    data class Line(val who: Who, val text: String, val id: String? = null, val open: Boolean = false, val clip: Clip? = null, val by: String? = null, val heard: String? = null, val deeds: Map<Deed, Int> = emptyMap()) {
         val spoken get() = who == Who.USER && text.isEmpty() && (open || clip != null)
     }
     /** Who is heard at this moment. */
@@ -86,6 +90,8 @@ object Live {
         val voice: Boolean = false,
         val mic: Boolean = false,
         val talk: Talk = Talk.NOBODY,
+        /** Something is being done on the screen right now, whoever speaks meanwhile. */
+        val acting: Boolean = false,
         val pointer: Pointer? = null,
         val lines: List<Line> = emptyList(),
         val fault: LiveFault? = null,
@@ -165,6 +171,10 @@ object Live {
     private const val PENDING_MS = 10_000L
     /** Someone who goes on after a shorter pause is still saying the same thing. */
     private const val SAME_BREATH_MS = 4_000L
+    /** While there are no words for it yet, longer: a row of short sounds with nothing between them tells nobody anything. */
+    private const val SAME_SOUND_MS = 8_000L
+    /** Between two steps the model looks and thinks: it is still at it. */
+    private const val ACTING_MS = 2_500L
     /** Waits before each try to take up a dropped connection; after [STEADY_MS] of a good one they start over. */
     private val AGAIN_MS = longArrayOf(300, 1_000, 2_500, 5_000)
     private const val STEADY_MS = 20_000L
@@ -273,7 +283,7 @@ object Live {
         val t = l.text.trim()
         val at = if (l.id == null) -1 else lines.indexOfFirst { it.id == l.id }
         val rest = if (at < 0) lines else lines.filterIndexed { i, _ -> i != at }
-        if (t.isEmpty() && !l.spoken) return rest
+        if (t.isEmpty() && !l.spoken && l.deeds.isEmpty()) return rest
         if (l.who == Who.MODEL && !l.open) {
             val turn = rest.drop(rest.indexOfLast { it.who == Who.USER } + 1)
             if (turn.any { it.who == Who.MODEL && !it.open && it.text == t }) return rest
@@ -282,13 +292,32 @@ object Live {
         return if (at < 0) (lines + new).takeLast(LINES) else lines.toMutableList().also { it[at] = new }
     }
 
+    /** Something was said in it: notes and deeds alone are no conversation. */
+    internal fun talked(lines: List<Line>) = lines.any { it.who == Who.USER || it.who == Who.MODEL }
+
+    /** [lines] with [deeds] done: counted together until somebody says something. */
+    internal fun did(lines: List<Line>, deeds: List<Deed>): List<Line> {
+        if (deeds.isEmpty()) return lines
+        val at = lines.indexOfLast { it.who != Who.NOTE }.takeIf { it >= 0 && lines[it].who == Who.DEED }
+        val all = (at?.let { lines[it].deeds }.orEmpty()).toMutableMap()
+        deeds.forEach { all.merge(it, 1, Int::plus) }
+        return if (at == null) added(lines, Line(Who.DEED, "", deeds = all)) else lines.toMutableList().also { it[at] = it[at].copy(deeds = all) }
+    }
+
     /**
-     * What the user said aloud is known in words now, perhaps while they still speak: they belong to what was said last
-     * and has none yet. The same [id] again replaces them.
+     * What the user said aloud is known in words now, perhaps while they already say the next thing: the words belong to
+     * what was said last and has none, and stand for all that was said without an answer before it. The same [id] again
+     * replaces them.
      */
     internal fun worded(lines: List<Line>, id: String, text: String): List<Line> {
-        val at = lines.indexOfFirst { it.heard == id }.takeIf { it >= 0 } ?: lines.indexOfLast { it.spoken }
-        return if (at < 0) added(lines, Line(Who.USER, text, heard = id)) else lines.toMutableList().also { it[at] = it[at].copy(text = text.trim(), heard = id) }
+        val again = lines.indexOfFirst { it.heard == id }
+        if (again >= 0) return lines.toMutableList().also { it[again] = it[again].copy(text = text.trim()) }
+        val answered = lines.indexOfLast { it.who == Who.MODEL }
+        val at = lines.indexOfLast { it.spoken && !it.open }.takeIf { it > answered } ?: lines.indexOfLast { it.spoken }
+        if (at < 0) return added(lines, Line(Who.USER, text, heard = id))
+        val since = lines.take(at).indexOfLast { it.who == Who.MODEL || it.who == Who.USER && !it.spoken }
+        val whole = lines.subList(since + 1, at + 1).filter { it.spoken }.mapNotNull { it.clip }.reduceOrNull(Clip::plus)
+        return lines.mapIndexedNotNull { i, l -> if (i == at) l.copy(text = text.trim(), heard = id, clip = whole) else l.takeUnless { i in since + 1 until at && it.spoken } }
     }
     /** The user begins ([open]) or stops saying the line [id], which may have words by now; [clip]: how it sounds so far. */
     internal fun voiced(lines: List<Line>, id: String, open: Boolean, clip: Clip?): List<Line> =
@@ -340,6 +369,13 @@ object Live {
         private val tally = ConcurrentSkipListMap<String, Int>()
         private val ages = ArrayList<Long>()
         private val takes = ArrayList<Long>()
+        /** How talking and doing went together: whether it goes on while the user speaks, and how soon it follows. */
+        private var saidMs = 0L
+        private var saidTimes = 0
+        private val meanwhile = AtomicInteger()
+        private val follows = ArrayList<Long>()
+        /** When the user stopped speaking while nothing was being done; 0: that is not waited for. */
+        private var follow = 0L
         private fun count(s: LiveStep, how: String) = tally.merge("${s.name.ifEmpty { "step" }} $how", 1, Int::plus)
         val rtt: Int? get() = link?.rttMs
 
@@ -351,7 +387,7 @@ object Live {
             onWorker {
                 scope.launch { watch() }
                 // The app may be killed at any time: what was said is kept as it goes.
-                scope.launch { _state.map { still(it.lines) }.distinctUntilChanged().conflate().collect { save(it, null); delay(SAVE_MS) } }
+                scope.launch { _state.map { still(it.lines) }.distinctUntilChanged { a, b -> a.filter { it.who != Who.DEED } == b.filter { it.who != Who.DEED } }.conflate().collect { save(it, null); delay(SAVE_MS) } }
                 scope.launch {
                     combine(board.marks, _state.map { it.pointer }.distinctUntilChanged()) { m, p -> LiveScreen.Over(m, p) }.collect { screen.over = it }
                 }
@@ -493,6 +529,7 @@ object Live {
                         }
                     }
                     if (closed) return
+                    if (_state.value.acting && busy.get() == 0 && Clock.monoMs() - stepAt > ACTING_MS) acting(false)
                     if (_state.value.talk == Talk.PENDING && Clock.monoMs() - spokenAt > PENDING_MS) talk(Talk.NOBODY)
                     if (++round % 4 == 0 && board.marks.value.any { !it.subtitle }) {
                         // A page that changed by itself or through the user's hand leaves its marks pointing at nothing.
@@ -561,7 +598,8 @@ object Live {
             override fun began() {
                 if (closed) return
                 lastAt.set(Clock.monoMs())
-                breath = _state.value.lines.lastOrNull()?.takeIf { it.id == "voice-$clips" && Clock.monoMs() - spokenAt < SAME_BREATH_MS }?.clip
+                breath = _state.value.lines.lastOrNull { it.who == Who.USER || it.who == Who.MODEL }
+                    ?.takeIf { it.id == "voice-$clips" && Clock.monoMs() - spokenAt < if (it.text.isEmpty()) SAME_SOUND_MS else SAME_BREATH_MS }?.clip
                 if (breath == null) clips++
                 _state.update { if (closed) it else it.copy(talk = Talk.USER, lines = voiced(it.lines, "voice-$clips", open = true, breath)) }
             }
@@ -569,6 +607,7 @@ object Live {
                 if (closed) return
                 spokenAt = Clock.monoMs()
                 lastAt.set(spokenAt)
+                if (clip != null) synchronized(ages) { saidMs += clip.ms; saidTimes++; follow = if (_state.value.acting) 0L else spokenAt }
                 val all = if (clip != null) breath?.plus(clip) ?: clip else breath
                 _state.update { s ->
                     if (closed) s else s.copy(
@@ -583,6 +622,9 @@ object Live {
             override fun deaf() { if (!closed) line(Line(Who.NOTE, tr(S.live_deaf))) }
         })
         private fun talk(t: Talk, only: Talk? = null) = _state.update { if (closed || (only != null && it.talk != only)) it else it.copy(talk = t) }
+        private fun acting(now: Boolean) = _state.update { if (closed) it else it.copy(acting = now) }
+        @Volatile private var stepAt = 0L
+        private val deeds = Deeds()
         /** The words [s] writes, if it writes any. */
         private fun spell(s: LiveStep) = s.commands.forEach { c -> ((c as? LiveCommand.Draw)?.mark?.shape as? Shape.Words)?.let { line(Line(Who.MODEL, it.text, s.id)) } }
         /** The model does something: what the user said has arrived. */
@@ -671,7 +713,12 @@ object Live {
                 drop()
             }
             val rev = if (held) -1 else revision.get()
-            synchronized(ages) { batch.forEach { s -> s.ageMs?.takeIf { it in 0..60_000 }?.let(ages::add) } }
+            val acts = !ends && rev >= 0 && batch.any { s -> s.commands.any(Deeds::touches) }
+            synchronized(ages) {
+                batch.forEach { s -> s.ageMs?.takeIf { it in 0..60_000 }?.let(ages::add) }
+                if (acts && follow > 0) { follows += Clock.monoMs() - follow; follow = 0L }
+            }
+            if (acts) { stepAt = Clock.monoMs(); acting(true) }
             busy.addAndGet(batch.size)
             batch.forEach { queue += it to rev }
             settled = false
@@ -715,13 +762,19 @@ object Live {
                     count(one, out.name.lowercase() + how?.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty())
                     link?.report(one.id, out, at, hands.modifiers)
                 }
+                if (out == LiveOutcome.DONE) {
+                    val done = deeds.of(s)
+                    if (_state.value.talk == Talk.USER) meanwhile.addAndGet(1 + same.size)
+                    if (done.isNotEmpty()) _state.update { if (closed) it else it.copy(lines = did(it.lines, done)) }
+                }
                 if (out == LiveOutcome.DONE || rev == standing) spell(s)
                 if (out != LiveOutcome.DONE) return
                 if (LiveCommand.HangUp in s.commands) finish(null, "the model hung up")
-                else if (LiveCommand.Finish in s.commands) { phase(Phase.READY); settled = true; tellAway() }
+                else if (LiveCommand.Finish in s.commands) { phase(Phase.READY); acting(false); settled = true; tellAway() }
             } finally {
                 busy.addAndGet(-1 - same.size)
                 lastAt.set(Clock.monoMs())
+                stepAt = lastAt.get()
                 synchronized(ages) { takes += Clock.monoMs() - t0 }
             }
         }
@@ -766,7 +819,7 @@ object Live {
 
         private val seconds get() = ((Clock.monoMs() - began) / 1000).toInt()
         private fun save(lines: List<Line>, fault: LiveFault?) {
-            if (lines.any { it.who != Who.NOTE }) LiveLog.put(app, LiveLog.Entry(id, provider.id, secondsBefore + seconds, voice, lines.map { it.copy(id = null, heard = null) }, fault?.text, Clock.wallMs(), open = users(lines)))
+            if (talked(lines)) LiveLog.put(app, LiveLog.Entry(id, provider.id, secondsBefore + seconds, voice, lines.map { it.copy(id = null, heard = null) }, fault?.text, Clock.wallMs(), open = users(lines)))
         }
         /** Whether the user has a part in it; an agent's task alone does not take their page. */
         private fun users(lines: List<Line>) = errand == null || lines.any { it.who == Who.USER && it.by == null }
@@ -781,13 +834,14 @@ object Live {
             fact(synchronized(ages) {
                 "${provider.id} ended: ${fault?.message ?: why}; $seconds s, ${screen.sent} pictures, stamps ${screen.exact} exact/${screen.neighbour} nearby, picture to step ${spread(ages)} ms, step ${spread(takes)} ms, rtt ${rtt ?: "-"} ms, "
             } + if (tally.isEmpty()) "no commands" else tally.entries.take(30).joinToString { "${it.key} x${it.value}" })
+            if (voice) fact(synchronized(ages) { "${provider.id} voice: $saidTimes times, ${saidMs / 1000} s; ${meanwhile.get()} steps while the user spoke, from the end of speech to the next step ${spread(follows)} ms (${follows.size}); ${ear.facts}" })
             feed?.answered?.countDown()
             ear.record(false)
             HostService.setMic(false)
             board.clear()
             val lines = still(_state.value.lines)
             val stays = users(lines) || pages.get() > 0
-            _state.update { if (!stays) aside ?: State() else it.copy(phase = Phase.OFF, mic = false, talk = Talk.NOBODY, pointer = null, fault = fault, lines = lines, since = 0L, parked = lines.any { l -> l.who != Who.NOTE }) }
+            _state.update { if (!stays) aside ?: State() else it.copy(phase = Phase.OFF, mic = false, talk = Talk.NOBODY, acting = false, pointer = null, fault = fault, lines = lines, since = 0L, parked = talked(lines)) }
             aside = null
             save(lines, fault)
             errand?.finish(if (fault != null) LiveErrand.End.FAILED else if (cut) LiveErrand.End.STOPPED else LiveErrand.End.DONE, fault, lines)
@@ -801,6 +855,37 @@ object Live {
                 hands.close()
                 LiveNet.release()
                 if (BackgroundOperation.isTaskActive(SESSION)) BackgroundOperation.onTaskFinished(SESSION)
+            }
+        }
+    }
+
+    /** Commands as the user would count them: a drag is one swipe however many moves it has, a word typed key by key is one input. */
+    internal class Deeds {
+        companion object {
+            /** It reaches an app, unlike a mark or a title. */
+            fun touches(c: LiveCommand) = when (c) {
+                is LiveCommand.Draw, is LiveCommand.Erase, is LiveCommand.Rub, is LiveCommand.Ask, is LiveCommand.Title, is LiveCommand.Pause, LiveCommand.Finish, LiveCommand.HangUp -> false
+                else -> true
+            }
+        }
+        private var down = false
+        private var moved = false
+        private var typing = false
+
+        fun of(s: LiveStep): List<Deed> = s.commands.mapNotNull { c ->
+            val typed = typing
+            if (touches(c)) typing = c is LiveCommand.Type || c is LiveCommand.Press && c.character.isNotEmpty()
+            when (c) {
+                LiveCommand.Tap, LiveCommand.LongPress, is LiveCommand.TapText -> Deed.TAP
+                is LiveCommand.Scroll, is LiveCommand.Fling, is LiveCommand.Pinch -> Deed.SWIPE
+                LiveCommand.Down -> { down = true; moved = false; null }
+                is LiveCommand.Move -> { moved = down; null }
+                LiveCommand.Up, is LiveCommand.Release -> if (!down || c is LiveCommand.Release && c.key != null) null else { down = false; if (moved) Deed.SWIPE else Deed.TAP }
+                is LiveCommand.Type -> Deed.TYPE
+                is LiveCommand.Press -> if (!typing) Deed.KEY else if (typed) null else Deed.TYPE
+                is LiveCommand.Key, LiveCommand.Home -> Deed.KEY
+                is LiveCommand.Open -> Deed.OPEN
+                else -> null
             }
         }
     }

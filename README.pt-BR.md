@@ -108,7 +108,7 @@ Para incluir as integrações com Tailscale/ngrok (`tsbridge/`) e Cloudflare Tun
 
 ## Licença e agradecimentos
 
-MIT. Os modelos de OCR incluídos no app (`app/src/main/assets/vscreen-ocr/`) vêm do PaddleOCR (Apache-2.0). O detector opcional de ícones sem texto (`app/src/main/assets/vscreen-detector/model.onnx` e [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)) é um arquivo de dados separado, sob a licença AGPL-3.0, e só é ativado com o consentimento do usuário.
+MIT. Os modelos de OCR incluídos no app (`app/src/main/assets/vscreen-ocr/`) vêm do PaddleOCR (Apache-2.0). O detector opcional de ícones sem texto (`app/src/main/assets/vscreen-detector/model.onnx` e [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)) é um arquivo de dados separado, sob a licença AGPL-3.0, e só é ativado com o consentimento do usuário. A detecção de fala em tempo real usa o [Silero VAD](https://github.com/snakers4/silero-vad) (`app/src/main/assets/vscreen-voice/`, MIT).
 
 O controle em tempo real usa o [WebRTC](https://webrtc.org) (BSD-3-Clause) empacotado pelo [webrtc-sdk](https://github.com/webrtc-sdk/android) (MIT). Para entender o protocolo do Skydive, consultamos o código dos clientes de código aberto [joyride-2.0](https://github.com/xy-byt/joyride-2.0), [Skydive-Android](https://github.com/Whom001x/Skydive-Android), [skyphone](https://github.com/qybaihe/skyphone), [skydive-linux-niri-dms](https://github.com/lihaoze123/skydive-linux-niri-dms), [freefall](https://github.com/colonelpanic8/freefall) e [ripcord](https://github.com/INotSleep/ripcord) (todos sob a licença MIT).
 

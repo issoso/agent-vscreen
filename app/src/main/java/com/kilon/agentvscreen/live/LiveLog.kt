@@ -70,7 +70,8 @@ object LiveLog {
 
     internal fun write(all: List<Entry>): String = JSONArray().also { a ->
         all.forEach { e ->
-            val lines = JSONArray().also { l -> e.lines.forEach { l.put(JSONObject().put("who", it.who.name).put("text", it.text).putOpt("by", it.by).putOpt("ms", it.clip?.ms).putOpt("bars", it.clip?.let { c -> JSONArray(c.bars) })) } }
+            val lines = JSONArray().also { l -> e.lines.forEach { l.put(JSONObject().put("who", it.who.name).put("text", it.text).putOpt("by", it.by).putOpt("ms", it.clip?.ms).putOpt("bars", it.clip?.let { c -> JSONArray(c.bars) })
+                .putOpt("deeds", it.deeds.takeIf { d -> d.isNotEmpty() }?.let { d -> JSONObject(d.mapKeys { (k, _) -> k.name }) })) } }
             a.put(JSONObject().put("at", e.at).put("provider", e.provider).put("seconds", e.seconds).put("voice", e.voice).put("lines", lines).putOpt("fault", e.fault)
                 .put("last", e.last).put("open", e.open))
         }
@@ -78,12 +79,14 @@ object LiveLog {
 
     private fun clip(o: JSONObject): Live.Clip? = o.optJSONArray("bars")?.let { b -> Live.Clip(o.optInt("ms"), (0 until b.length()).map { b.optInt(it).coerceIn(0, 100) }) }
 
+    private fun deeds(o: JSONObject): Map<Live.Deed, Int> = o.optJSONObject("deeds")?.let { d -> Live.Deed.entries.associateWith { d.optInt(it.name) }.filterValues { it > 0 } }.orEmpty()
+
     internal fun parse(text: String): List<Entry> {
         val a = JSONArray(text)
         return (0 until a.length()).mapNotNull { i ->
             val o = a.optJSONObject(i) ?: return@mapNotNull null
             val l = o.optJSONArray("lines") ?: return@mapNotNull null
-            val lines = (0 until l.length()).mapNotNull { n -> l.optJSONObject(n)?.let { x -> Live.Who.entries.firstOrNull { it.name == x.optString("who") }?.let { Live.Line(it, x.optString("text"), clip = clip(x), by = x.optString("by").ifEmpty { null }) } } }
+            val lines = (0 until l.length()).mapNotNull { n -> l.optJSONObject(n)?.let { x -> Live.Who.entries.firstOrNull { it.name == x.optString("who") }?.let { Live.Line(it, x.optString("text"), clip = clip(x), by = x.optString("by").ifEmpty { null }, deeds = deeds(x)) } } }
             if (lines.isEmpty()) null else Entry(o.optLong("at"), o.optString("provider"), o.optInt("seconds"), o.optBoolean("voice"), lines, o.optString("fault").ifEmpty { null },
                 o.optLong("last", o.optLong("at")), o.optBoolean("open"))
         }

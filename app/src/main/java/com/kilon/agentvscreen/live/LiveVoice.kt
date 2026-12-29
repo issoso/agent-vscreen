@@ -17,9 +17,10 @@ import kotlin.math.sqrt
  * The sound of a session. What the user says is recorded here from the moment they tap, so that nothing of it is lost
  * while the connection is made, or made again; the vendor's link takes it from here at its own pace ([take]). It also
  * tells when the user and the model are heard, and how loud: the vendor sends back no words of the user's, so this is all
- * that can show them they came through.
+ * that can show them they came through. What is not the user speaking goes out as silence ([LiveSpeech]): the vendor's
+ * model takes a noisy room for someone who has not finished.
  */
-class LiveVoice internal constructor(private val told: Told, private val open: () -> Mic? = ::phoneMic) : AutoCloseable {
+class LiveVoice internal constructor(private val told: Told, private val model: () -> LiveSpeech.Model? = { Silero.load() }, private val open: () -> Mic? = ::phoneMic) : AutoCloseable {
     /** A microphone that records from when it is made. */
     internal interface Mic : AutoCloseable {
         /** Fills [into], waiting for it; false: it is gone. */
@@ -55,6 +56,10 @@ class LiveVoice internal constructor(private val told: Told, private val open: (
         /** The model's voice comes back through the microphone a little later than it is played. */
         private const val ECHO = 30
         private const val DEAF = 400
+        /** Sound waits for 200 ms before it goes out as silence: by then a word that has begun is known, and its beginning goes with it. */
+        private const val HOLD = 20
+        /** Less than that was a cough or a click: the model hears it, the page shows nothing. */
+        private const val WORD_MS = 190
         private const val PIECE_NS = 10_000_000L
 
         internal fun loudness(p: ShortArray): Double {
@@ -66,12 +71,19 @@ class LiveVoice internal constructor(private val told: Told, private val open: (
         internal fun shown(db: Double): Float = ((db + 52) / 40).coerceIn(0.0, 1.0).toFloat()
     }
 
-    private class Piece(val sound: ShortArray, val quiet: Boolean)
+    /** [goes]: it is sent as it is, not as silence. */
+    private class Piece(val sound: ShortArray, val soft: Boolean, var goes: Boolean) { val quiet get() = soft || !goes }
     private val lock = Object()
     private val waiting = ArrayDeque<Piece>()
     @Volatile private var on = false
     @Volatile private var over = false
     @Volatile private var recorder: Thread? = null
+    private var ears: LiveSpeech.Model? = null
+    /** Null until its model is there, and without one: then loudness decides, and everything is sent. */
+    @Volatile private var speech: LiveSpeech? = null
+    private val sentAsSilence = java.util.concurrent.atomic.AtomicInteger()
+    /** For the log: how it is told that the user speaks, and how much of the room was kept from the model. */
+    internal val facts get() = "${if (speech != null) "speech model" else "loudness"}, ${sentAsSilence.get() / 100} s of the room sent as silence"
 
     /** Whether the user is recorded. What they said before it was switched off is still sent. */
     fun record(want: Boolean) {
@@ -79,6 +91,11 @@ class LiveVoice internal constructor(private val told: Told, private val open: (
             if (over || want == on) return
             on = want
             lock.notifyAll()
+            if (want && ears == null) Thread({
+                val m = model() ?: return@Thread
+                val late = synchronized(lock) { (over || ears != null).also { if (!it) { ears = m; speech = LiveSpeech(m) } } }
+                if (late) m.close()
+            }, "vscreen-live-speech").apply { isDaemon = true }.start()
             if (want) Thread(::recording, "vscreen-live-mic").apply { priority = Thread.MAX_PRIORITY; isDaemon = true }.let { recorder = it; it.start() }
         }
     }
@@ -99,10 +116,11 @@ class LiveVoice internal constructor(private val told: Told, private val open: (
                 if (!mic.read(p)) { if (mine()) told.deaf(); break }
                 if (p.all { it.toInt() == 0 }) { if (++nothing == DEAF) told.deaf() } else nothing = 0
                 val db = loudness(p)
-                ear.hear(db)
+                val goes = ear.hear(p, db)
                 synchronized(lock) {
                     if (!mine()) return
-                    waiting += Piece(p, !ear.voiced(db))
+                    waiting += Piece(p, !ear.voiced(db), goes)
+                    if (goes) for (i in waiting.lastIndex - 1 downTo maxOf(0, waiting.lastIndex - HOLD)) if (waiting[i].goes) break else waiting[i].goes = true
                     if (waiting.size > KEEP) waiting.removeFirst()
                     lock.notifyAll()
                 }
@@ -122,6 +140,9 @@ class LiveVoice internal constructor(private val told: Told, private val open: (
     /** When the next piece may go: what waited is sent as fast as it was spoken, never in a burst. */
     private var due = 0L
     private var pause = PAUSE
+    private var went = true
+    /** It is not known yet whether a word begins in what waits. */
+    private fun held() = on && waiting.size <= HOLD && waiting.firstOrNull()?.goes == false
 
     /**
      * The next 10 ms of the user's voice into [out], silence when there is none. Waits for it: whoever calls this goes at
@@ -137,6 +158,7 @@ class LiveVoice internal constructor(private val told: Told, private val open: (
                 lock.wait(wait / 1_000_000, (wait % 1_000_000).toInt())
             }
             while (true) {
+                if (held()) break
                 val next = waiting.removeFirstOrNull() ?: break
                 p = next
                 pause = if (next.quiet) pause + 1 else 0
@@ -146,7 +168,13 @@ class LiveVoice internal constructor(private val told: Told, private val open: (
         out.clear()
         val to = out.order(ByteOrder.nativeOrder()).asShortBuffer()
         val sound = p?.sound
-        for (i in 0 until to.capacity()) to.put(i, sound?.getOrNull(i) ?: 0)
+        val goes = p?.goes ?: went
+        // From silence to sound and back within 10 ms, not at once: that would be a click.
+        val from = if (went) 1f else 0f
+        val by = ((if (goes) 1f else 0f) - from) / to.capacity()
+        for (i in 0 until to.capacity()) to.put(i, ((sound?.getOrNull(i) ?: 0) * (from + by * i)).toInt().toShort())
+        went = goes
+        if (!goes) sentAsSilence.incrementAndGet()
     }
 
     // ── what is heard ─────────────────────────────────────────────────────
@@ -162,16 +190,25 @@ class LiveVoice internal constructor(private val told: Told, private val open: (
         /** Not to be left out when what is behind is made up for; the model's echo neither, someone may speak over it. */
         fun voiced(db: Double) = gate.over(db)
 
-        fun hear(db: Double) {
-            // What the microphone hears while the model speaks is the model.
+        /** Whether this is to be sent as it is. */
+        fun hear(p: ShortArray, db: Double): Boolean {
+            // What the microphone hears while the model speaks is the model. It is sent, for someone may speak over it;
+            // WebRTC takes the model's part out.
             val echo = sinceModel < ECHO
             if (echo) sinceModel++
             gate.hear(if (echo) -120.0 else db)
-            Live.sound.user = if (echo) 0f else shown(db)
-            if (gate.open != speaking) { speaking = gate.open; if (speaking) { bars.clear(); told.began() } else told.ended(bars.clip()) }
+            try { speech?.let { if (echo) it.rest() else it.hear(p) } }
+            catch (e: ai.onnxruntime.OrtException) { AppLogger.warning("Live", "speech model: ${e.message}"); speech = null }
+            val s = speech
+            val now = s?.open ?: gate.open
+            // The room moves the line a little: the microphone is on, but nobody is heard.
+            Live.sound.user = if (echo) 0f else if (now || s == null) shown(db) else shown(db) * 0.25f
+            if (now != speaking) { speaking = now; if (now) { bars.clear(); told.began() } else told.ended(clip()) }
             if (speaking) bars.add(shown(db))
+            return echo || now || s == null
         }
-        fun stop() { if (speaking) { speaking = false; told.ended(bars.clip()) } }
+        private fun clip() = bars.clip()?.takeIf { (speech?.spokenMs ?: WORD_MS) >= WORD_MS }
+        fun stop() { if (speaking) { speaking = false; told.ended(clip()) } }
     }
 
     private var rest = MODEL_REST
@@ -191,7 +228,7 @@ class LiveVoice internal constructor(private val told: Told, private val open: (
     fun silent() { rest = MODEL_REST; Live.sound.model = 0f; if (speaks) { speaks = false; told.model(false) } }
 
     override fun close() {
-        synchronized(lock) { over = true; on = false; waiting.clear(); lock.notifyAll() }
+        synchronized(lock) { over = true; on = false; waiting.clear(); lock.notifyAll(); ears.also { ears = null } }?.close()
         Live.sound.model = 0f
     }
 

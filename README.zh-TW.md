@@ -108,7 +108,7 @@ echo "sdk.dir=/path/to/android-sdk" > local.properties
 
 ## 授權條款與致謝
 
-採用 MIT 授權條款。內建 OCR 模型（`app/src/main/assets/vscreen-ocr/`）來自 PaddleOCR（Apache-2.0）。可選用的無文字圖示偵測模型（`app/src/main/assets/vscreen-detector/model.onnx` 和 [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)）是獨立的資料檔，採用 AGPL-3.0 授權條款，僅在使用者同意後才會啟用。
+採用 MIT 授權條款。內建 OCR 模型（`app/src/main/assets/vscreen-ocr/`）來自 PaddleOCR（Apache-2.0）。可選用的無文字圖示偵測模型（`app/src/main/assets/vscreen-detector/model.onnx` 和 [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)）是獨立的資料檔，採用 AGPL-3.0 授權條款，僅在使用者同意後才會啟用。即時語音的人聲偵測使用 [Silero VAD](https://github.com/snakers4/silero-vad)（`app/src/main/assets/vscreen-voice/`，MIT）。
 
 即時操控使用由 [webrtc-sdk](https://github.com/webrtc-sdk/android)（MIT）封裝的 [WebRTC](https://webrtc.org)（BSD-3-Clause）。Skydive 通訊協定的實作參考了以下開放原始碼用戶端：[joyride-2.0](https://github.com/xy-byt/joyride-2.0)、[Skydive-Android](https://github.com/Whom001x/Skydive-Android)、[skyphone](https://github.com/qybaihe/skyphone)、[skydive-linux-niri-dms](https://github.com/lihaoze123/skydive-linux-niri-dms)、[freefall](https://github.com/colonelpanic8/freefall) 和 [ripcord](https://github.com/INotSleep/ripcord)（皆採用 MIT 授權條款）。
 

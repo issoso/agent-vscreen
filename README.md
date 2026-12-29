@@ -108,7 +108,7 @@ To bundle the built-in Tailscale/ngrok (`tsbridge/`) and Cloudflare Tunnel (`clo
 
 ## License & Thanks
 
-MIT. Bundled OCR models (`app/src/main/assets/vscreen-ocr/`) are from PaddleOCR (Apache-2.0). The optional textless-icon detector (`app/src/main/assets/vscreen-detector/model.onnx` and [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)) is a separate AGPL-3.0 data file, enabled only after user consent.
+MIT. Bundled OCR models (`app/src/main/assets/vscreen-ocr/`) are from PaddleOCR (Apache-2.0). The optional textless-icon detector (`app/src/main/assets/vscreen-detector/model.onnx` and [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)) is a separate AGPL-3.0 data file, enabled only after user consent. Speech detection for realtime voice uses [Silero VAD](https://github.com/snakers4/silero-vad) (`app/src/main/assets/vscreen-voice/`, MIT).
 
 Realtime control uses [WebRTC](https://webrtc.org) (BSD-3-Clause) as packaged by [webrtc-sdk](https://github.com/webrtc-sdk/android) (MIT). The Skydive protocol was learned from the open clients [joyride-2.0](https://github.com/xy-byt/joyride-2.0), [Skydive-Android](https://github.com/Whom001x/Skydive-Android), [skyphone](https://github.com/qybaihe/skyphone), [skydive-linux-niri-dms](https://github.com/lihaoze123/skydive-linux-niri-dms), [freefall](https://github.com/colonelpanic8/freefall) and [ripcord](https://github.com/INotSleep/ripcord) (all MIT).
 
