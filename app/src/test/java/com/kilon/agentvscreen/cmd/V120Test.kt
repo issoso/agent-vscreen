@@ -167,7 +167,7 @@ class V120Test {
             AgentGuide.memory().length.let { n -> assertTrue("memory note is $n chars", n < 4170) }
         }
         I18n.choice = I18n.Lang.ZH
-        assertTrue(AgentGuide.guide().contains("look -> act -> check"))
+        assertTrue(AgentGuide.guide().contains("look once -> send every known step -> look where you must choose"))
         val other = AgentGuide.onboard("http://100.64.0.9:18765", "avs_abc123_SECRETSECRETSECRET1234")
         assertTrue(other.contains("avs_abc123_SECRETSECRETSECRET1234") && other.contains("VSCREEN_URL=http://100.64.0.9:18765"))
         assertFalse("another token's message never carries the main token", other.contains(ApiConfig.token))

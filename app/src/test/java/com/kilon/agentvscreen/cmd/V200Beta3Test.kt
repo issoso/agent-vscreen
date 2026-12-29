@@ -722,7 +722,7 @@ class V200Beta3Test {
             val guide = AgentGuide.guide()
             val tokens = Meter.of(guide, emptyList()).estTokens
             assertTrue("($lang) core guide must be <= 1500 tokens, got $tokens", tokens <= AgentGuide.CORE_GUIDE_MAX_TOKENS)
-            assertTrue("($lang) core guide leads with until rule", guide.contains("Write `until` on every action"))
+            assertTrue("($lang) core guide leads with one act for all known steps", guide.contains("put all the steps you already know into one `act`"))
             assertTrue("($lang) core guide includes 3.11 guidance", guide.contains("Short replies are the phone's judgment"))
         }
 
