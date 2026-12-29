@@ -572,7 +572,7 @@ internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 1
         if (attempt == 0 && fv != null && after != null && after.second != fv.second) {
             val same = if (fields) com.kilon.agentvscreen.core.Change.identical(fv.first, after.first)
                 else samePicture(fv.first, after.first, mask)
-            if (!same && !VScreenPerception.restless(d.displayId)) { attempt++; continue }
+            if (!same && (fields || !movesByItself(d, fv.first, after.first, mask))) { attempt++; continue }
         }
         if (!fields && fv != null && items != null && (after == null || after.second == fv.second || samePicture(fv.first, after.first, mask))) {
             VScreenPerception.confirmLatest(d.displayId)
@@ -602,6 +602,15 @@ internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 1
         return Snap(fv?.first, fv?.second ?: -1L, items, elements, act, reused, mask,
             problem ?: VScreenOcr.downLine(null), fellBack, stale, tasks?.size)
     }
+}
+
+/** What differs between [a] and [b] is the page moving as it always does, not another page: a second reading finds it no calmer. */
+private fun movesByItself(d: VScreenDisplay, a: Bitmap, b: Bitmap, mask: com.kilon.agentvscreen.core.Mask?): Boolean {
+    if (com.kilon.agentvscreen.core.VScreenStore.readingPace.value == com.kilon.agentvscreen.core.ReadingPace.Mode.OFTEN) return false
+    if (mask?.mostly != true && !VScreenPerception.restless(d.displayId)) return false
+    val x = VScreenPerception.small(a); val y = VScreenPerception.small(b)
+    return try { com.kilon.agentvscreen.core.Change.ratio(x, y, null, emptyList()) in 0.0..com.kilon.agentvscreen.core.Change.PAGE_OVER_MOTION }
+    finally { x.recycle(); y.recycle() }
 }
 
 private fun samePicture(a: Bitmap, b: Bitmap, mask: com.kilon.agentvscreen.core.Mask? = null): Boolean {

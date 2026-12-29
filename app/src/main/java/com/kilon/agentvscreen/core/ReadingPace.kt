@@ -38,7 +38,8 @@ internal class ReadingPace {
     /** One look at the picture: [changed] = clearly different from the look before, areas that play by themselves left out. */
     @Synchronized fun see(now: Long, changed: Boolean, app: String?) {
         if (changed) {
-            if (since == 0L || now - last >= CALM_MS) { since = now; opening = opened != null && now - openedAt <= OPENING_MS }
+            // Looks come late while the phone is busy: a gap between two of them is not a rest seen.
+            if (since == 0L || now - last >= UNSEEN_MS) { since = now; opening = opened != null && now - openedAt <= OPENING_MS }
             last = now
         } else if (since > 0L && now - last >= CALM_MS) {
             learn(if (opening) opened else app, opening, last - since)
@@ -47,7 +48,7 @@ internal class ReadingPace {
     }
 
     /** How long the picture has been changing without a rest; 0 = at rest. */
-    fun restlessMs(now: Long): Long = if (since == 0L || now - last >= CALM_MS) 0L else maxOf(1L, now - since)
+    fun restlessMs(now: Long): Long = if (since == 0L || now - last >= UNSEEN_MS) 0L else maxOf(1L, now - since)
 
     /** Not to be read yet: the picture still changes, and has not for so long that waiting is no use. */
     @Synchronized fun hold(now: Long, mode: Mode, need: Need, app: String?): Boolean {
@@ -58,12 +59,21 @@ internal class ReadingPace {
     companion object {
         /** No change for this long is a rest. */
         const val CALM_MS = 200L
+        /** Not looked at for this long: what happened meanwhile is not known. */
+        private const val UNSEEN_MS = 1_000L
         /** Changing without a rest for this long: the page does that by itself, and one more reading finds it no calmer. */
         const val LONGEST_MS = 3_000L
         private const val SHORTEST_MS = 600L
         private const val AUTO_MAX_MS = 2_000L
         private const val OPENING_MS = 5_000L
         private const val APPS = 100
+
+        /**
+         * Background readings of a page that never rests come at the usual gap while a command runs, or get rarer and
+         * rarer. [allMoving]: nearly the whole picture moves by itself (a game, an animated background).
+         */
+        fun steady(mode: Mode, need: Need, allMoving: Boolean): Boolean =
+            mode == Mode.OFTEN || need == Need.WATCHING || mode == Mode.AUTO && !allMoving
 
         fun longestMs(mode: Mode, need: Need, usual: Long?, opening: Boolean): Long = when {
             mode == Mode.OFTEN || need == Need.WATCHING -> 0L

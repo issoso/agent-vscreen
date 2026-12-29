@@ -27,6 +27,7 @@ class ReadingPaceTest {
         assertTrue(p.hold(1_100, Mode.AUTO, Need.PLAIN, app))
         p.see(1_300, true, app)
         assertTrue(p.hold(1_400, Mode.AUTO, Need.PLAIN, app))
+        p.see(1_500, false, app)
         assertFalse("at rest", p.hold(1_500, Mode.AUTO, Need.PLAIN, app))
     }
 
@@ -56,7 +57,7 @@ class ReadingPaceTest {
         assertEquals(1_200L, ReadingPace.usualMs(app, false))
         assertNull(ReadingPace.usualMs("c.d", false))
         p.see(10_000, true, app); p.see(11_100, true, app)
-        // 1.1 s between looks is a rest: a new stretch begins.
+        // Not looked at for 1.1 s: a new stretch begins.
         assertEquals(1L, p.restlessMs(11_100))
         var t = 20_000L
         while (t < 21_400) { p.see(t, true, app); assertTrue("$t", p.hold(t, Mode.AUTO, Need.PLAIN, app)); t += 100 }
@@ -76,6 +77,24 @@ class ReadingPaceTest {
         p.move(10_000, 400)
         assertEquals(400L, ReadingPace.usualMs(app, false))
         assertEquals(1_800L, ReadingPace.usualMs(app, true))
+    }
+
+    @Test fun aLateLookIsNotARest() {
+        val p = ReadingPace()
+        for (t in 1_000L..4_000L step 500L) p.see(t, true, app)
+        assertEquals(3_000L, p.restlessMs(4_000))
+        p.see(4_100, false, app)
+        assertTrue("too short for a rest", p.restlessMs(4_100) > 0)
+        p.see(4_200, false, app)
+        assertEquals(0L, p.restlessMs(4_200))
+    }
+
+    @Test fun aPageAllInMotionIsReadLessAndLessUnlessWatched() {
+        assertTrue(ReadingPace.steady(Mode.AUTO, Need.PLAIN, allMoving = false))
+        assertFalse(ReadingPace.steady(Mode.AUTO, Need.PLAIN, allMoving = true))
+        assertTrue(ReadingPace.steady(Mode.OFTEN, Need.PLAIN, allMoving = true))
+        assertFalse(ReadingPace.steady(Mode.SPARING, Need.PLAIN, allMoving = false))
+        for (m in Mode.entries) assertTrue("$m", ReadingPace.steady(m, Need.WATCHING, allMoving = true))
     }
 
     @Test fun aPagePlayingByItselfTeachesNothing() {

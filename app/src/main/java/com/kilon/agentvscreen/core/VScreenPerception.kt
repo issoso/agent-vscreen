@@ -70,6 +70,7 @@ object VScreenPerception {
         /** 1.3: which cells keep moving on their own (video, carousel); fed with every frame. */
         @Volatile var motion: MotionTrack? = null
         var prevTiny: android.graphics.Bitmap? = null
+        var stillFedAt = 0L
         /** Is the picture at rest, and is it worth waiting until it is. */
         val pace = ReadingPace()
         @Volatile var need = ReadingPace.Need.PLAIN
@@ -375,8 +376,8 @@ object VScreenPerception {
     /** What the command now starting on [displayId] says about how closely to look; it holds until the next one. */
     internal fun need(displayId: Int, need: ReadingPace.Need) { watcher(displayId)?.need = need }
 
-    /** The picture has been changing by itself for so long that reading it once more finds it no calmer. */
-    internal fun restless(displayId: Int): Boolean = VScreenStore.readingPace.value != ReadingPace.Mode.OFTEN &&
+    /** The picture has been changing without a rest for so long that reading it once more finds it no calmer. */
+    internal fun restless(displayId: Int): Boolean =
         (watcher(displayId)?.pace?.restlessMs(SystemClock.elapsedRealtime()) ?: 0L) >= ReadingPace.LONGEST_MS
 
     fun mask(displayId: Int, minSpanMs: Long = MotionTrack.MIN_SPAN_MS): Mask? = watcher(displayId)?.let { w ->
@@ -504,7 +505,11 @@ object VScreenPerception {
                 }
                 w.pace.see(now, clear, pkg)
             } else {
-                w.motion?.let { it.feed(now, BooleanArray(it.cols * it.rows)) }
+                // At the heartbeat's rate whatever woke the loop: more looks without a change would hide a carousel.
+                if (now - w.stillFedAt >= HEARTBEAT_MS) {
+                    w.stillFedAt = now
+                    w.motion?.let { it.feed(now, BooleanArray(it.cols * it.rows)) }
+                }
                 w.pace.see(now, false, pkg)
             }
             val uniform = VScreenActivity.uniform(fv.first)
@@ -517,10 +522,12 @@ object VScreenPerception {
             if (!changedSinceOcr && now - lastOcr >= baseGap) w.changeStreak = 0
             val mode = VScreenStore.readingPace.value
             val commandRunning = BackgroundOperation.commandsInFlight > 0
-            val gap = backgroundOcrGap(baseGap, w.changeStreak, commandRunning && mode != ReadingPace.Mode.SPARING)
+            val need = if (commandRunning) w.need else ReadingPace.Need.PLAIN
+            val gap = backgroundOcrGap(baseGap, w.changeStreak,
+                commandRunning && ReadingPace.steady(mode, need, mode == ReadingPace.Mode.AUTO && changedSinceOcr && mask(d.displayId)?.mostly == true))
             // Nobody asked for this reading: it waits for the picture to rest, and for a reading that is running.
             val later = !forced && changedSinceOcr && mode != ReadingPace.Mode.OFTEN && (VScreenPaddleOcr.busy() ||
-                w.pace.hold(now, mode, if (commandRunning) w.need else ReadingPace.Need.PLAIN, pkg))
+                w.pace.hold(now, mode, need, pkg))
             if (!later && !w.ocrRunning && !isOcrPaused(d.displayId) && (forced || (now - lastOcr >= gap && (changedSinceOcr || now - lastOcr >= 5_000L))) &&
                 !VScreenRecorder.withheld(d.displayId)) {
                 w.changeStreak = if (!forced && changedSinceOcr) w.changeStreak + 1 else 0
