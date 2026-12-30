@@ -490,18 +490,20 @@ internal object VScreenOcr {
      */
     fun recognize(displayId: Int, frame: Bitmap, version: Long, accurate: Boolean = false, exactFrame: Boolean = false,
                   /** For the log: who asks. Two readings in a row look the same there, whoever they were for (#161). */
-                  by: String = "other"): Result {
+                  by: String = "other",
+                  /** Nobody waits for this one: it ends for a reading of another picture ([VScreenPaddleOcr.Job]). */
+                  givesWay: Boolean = false): Result {
         val asked = SystemClock.elapsedRealtime()
         val busyMs = VScreenPaddleOcr.busyMs()
-        return read(displayId, frame, version, accurate, exactFrame).also { r ->
+        return read(displayId, frame, version, accurate, exactFrame, givesWay).also { r ->
             val all = SystemClock.elapsedRealtime() - asked
             if (all >= SLOW_LOG_MS) AppLogger.info(TAG, "read for=$by v$version ${all}ms, of it recognising ${if (r.frameVersion == version) r.ms else 0}ms" +
-                (if (busyMs > 0) ", another reading had run for ${busyMs}ms" else "") + (if (r.frameVersion != version) ", shared v${r.frameVersion}" else "") + ", ${r.items.size} words")
+                (if (busyMs > 0) ", another reading had run for ${busyMs}ms" else "") + (if (r.frameVersion != version) ", shared v${r.frameVersion}" else "") + ", ${r.error ?: "${r.items.size} words"}")
         }
     }
     private const val SLOW_LOG_MS = 300L
 
-    private fun read(displayId: Int, frame: Bitmap, version: Long, accurate: Boolean, exactFrame: Boolean): Result {
+    private fun read(displayId: Int, frame: Bitmap, version: Long, accurate: Boolean, exactFrame: Boolean, givesWay: Boolean): Result {
         if (com.kilon.agentvscreen.host.ThermalGuard.ocrPaused) return Result(emptyList(), displayId, version, 0L, THERMAL_LIMIT)
         val ctx = BackgroundOperation.appContextOrNull()
         if (ctx != null) recoverIfNeeded(ctx)
@@ -523,6 +525,7 @@ internal object VScreenOcr {
             // on this phone now (a hot phone took ~7 s, more than the old fixed 3 s), then share its result when the
             // picture is the same, instead of failing over to the other engine.
             if (VScreenPaddleOcr.busy() && VScreenPaddleOcr.busyMs() < VScreenPaddleOcr.TIMEOUT_MS) {
+                if (!givesWay) VScreenPaddleOcr.giveWay(frame)
                 val budget = shareWaitMs(accurateMs, VScreenPaddleOcr.busyMs())
                 if (VScreenPaddleOcr.awaitIdle(budget)) {
                     val shared = accurateCache
@@ -531,12 +534,14 @@ internal object VScreenOcr {
             }
             val t0 = SystemClock.elapsedRealtime()
             try {
-                val items = VScreenPaddleOcr.recognize(ctx, frame)
+                val items = VScreenPaddleOcr.recognize(ctx, frame, givesWay)
                 val took = SystemClock.elapsedRealtime() - t0
                 accurateMs = if (accurateMs == 0L) took else (accurateMs * 3 + took) / 4
                 fastError = null
                 return Result(items, displayId, version, took, null, java.lang.ref.WeakReference(frame),
                     engine = VScreenPaddleOcr.ENGINE).also { if (!exactFrame) accurateCache = it }
+            } catch (g: VScreenPaddleOcr.GaveWay) {
+                return Result(emptyList(), displayId, version, SystemClock.elapsedRealtime() - t0, g.message)
             } catch (t: Throwable) {
                 if (mlkitCrashed) {
                     val msg = tr(S.vscreen_ocr_pp_ocrv6_failed_and_ml, t.javaClass.simpleName, t.message)

@@ -156,6 +156,29 @@ internal object VScreenPaddleOcr {
     fun busy(): Boolean = slot.availablePermits() == 0
 
     /**
+     * One reading. A background one [givesWay]: nobody asked for it, and by the time a reply reads the screen it is of a
+     * picture that is gone, yet the reply had to wait for all of it. On a page full of words that moves all over, one
+     * reading took 2 to 5 s and the reply up to 8 (#161). Native inference cannot be stopped, but it goes line by line in
+     * batches: it ends before the next one.
+     */
+    internal class Job(frame: Bitmap, private val givesWay: Boolean) {
+        private val picture = java.lang.ref.WeakReference(frame)
+        @Volatile private var stopped = false
+        /** Asked to end for the sake of [wanted]; the same picture is waited for and shared instead. */
+        fun giveWay(wanted: Bitmap): Boolean {
+            if (givesWay && !stopped && !Change.identical(wanted, picture.get())) stopped = true
+            return stopped
+        }
+        fun goOn() { if (stopped) throw GaveWay() }
+    }
+    /** Not a failure: the reading was ended for another one. */
+    internal class GaveWay : Exception("gave way") { override fun fillInStackTrace(): Throwable = this }
+    @Volatile private var job: Job? = null
+
+    /** [frame] is to be read now: a background reading of another picture ends as soon as it can. */
+    fun giveWay(frame: Bitmap): Boolean = job?.giveWay(frame) == true
+
+    /**
      * 2.0.0-beta12: wait until the reading now running ends (at most [ms]); true when the engine is free. The slot is
      * not kept: the caller then looks at the reading that just finished before starting one of its own.
      */
@@ -204,7 +227,7 @@ internal object VScreenPaddleOcr {
      * The reader works on its own copy of [frame]: a caller that timed out goes on to recycle or reuse its bitmap, and
      * the reader that is still running must not read a recycled picture (API 35 CI: "getWidth() on a recycle()'d bitmap").
      */
-    fun recognize(context: Context, frame: Bitmap): List<VScreenOcr.Item> {
+    fun recognize(context: Context, frame: Bitmap, givesWay: Boolean = false): List<VScreenOcr.Item> {
         // 1.4.2-beta6: a caller waits for the slot only as long as a normal reading takes ([SLOT_WAIT_MS]), not the
         // whole [TIMEOUT_MS]. A reader past that is one this CPU cannot finish in time (the cold build under emulator
         // translation took 36 s on API 35 CI); waiting 15 s for it, then giving ML Kit what was left, was the OCR_DOWN.
@@ -221,6 +244,7 @@ internal object VScreenPaddleOcr {
         try {
             own = frame.copy(Bitmap.Config.ARGB_8888, false) ?: error("PP-OCRv6: could not copy the frame")
             busySince = readStartMono
+            val mine = Job(frame, givesWay).also { job = it }
             task = java.util.concurrent.FutureTask {
                 var ok = true
                 var errMsg: String? = null
@@ -231,7 +255,7 @@ internal object VScreenPaddleOcr {
                         if (timedOut.get()) h.markTimedOut(TIMEOUT_MS)
                     }
                     if (boxes.isEmpty()) emptyList()
-                    else recognizeBoxes(e, own, boxes) { h ->
+                    else recognizeBoxes(e, own, boxes, mine) { h ->
                         currentHandle.set(h)
                         if (timedOut.get()) h.markTimedOut(TIMEOUT_MS)
                     }
@@ -242,6 +266,7 @@ internal object VScreenPaddleOcr {
                 } finally {
                     own.recycle()
                     lastUse = android.os.SystemClock.elapsedRealtime()
+                    job = null
                     slot.release()
                     if (timedOut.get()) {
                         val totalDur = (android.os.SystemClock.elapsedRealtime() - readStartMono).coerceAtLeast(0L)
@@ -260,6 +285,7 @@ internal object VScreenPaddleOcr {
             }
             Thread(task, "vscreen-ocr").apply { isDaemon = true }.start()
         } catch (t: Throwable) {
+            job = null
             slot.release()
             throw t
         }
@@ -366,8 +392,10 @@ internal object VScreenPaddleOcr {
         e: Engine,
         frame: Bitmap,
         boxes: List<DetBox>,
+        job: Job,
         onHandle: ((OnnxRuntime.ActiveHandle) -> Unit)? = null,
     ): List<VScreenOcr.Item> {
+        job.goOn()
         val items = ArrayList<VScreenOcr.Item>()
         val inks = boxes.map { Ink.of(frame, it.crop) }
         val left = boxes.indices.filter { i ->
@@ -377,6 +405,7 @@ internal object VScreenPaddleOcr {
         }
         val widths = IntArray(left.size) { n -> boxes[left[n]].crop.let { PaddleRecognitionInput.widthFor(it.width(), it.height()) } }
         PaddleRecognitionInput.forEachBatch(widths, { n ->
+            job.goOn()
             PaddleRecognitionInput.pixels(frame, boxes[left[n]].crop, widths[n])
         }) { batch, mw, input ->
             val recShape = longArrayOf(batch.size.toLong(), 3, PaddleRecognitionInput.HEIGHT.toLong(), mw.toLong())

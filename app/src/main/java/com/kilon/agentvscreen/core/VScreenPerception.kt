@@ -74,6 +74,9 @@ object VScreenPerception {
         /** Is the picture at rest, and is it worth waiting until it is. */
         val pace = ReadingPace()
         @Volatile var need = ReadingPace.Need.PLAIN
+        /** When the background reading now running began, if it may be ended for another; and the last action of ours. */
+        @Volatile var unaskedAt = 0L
+        @Volatile var actedAt = 0L
         val lock = Object()
         var thread: Thread? = null
     }
@@ -353,12 +356,13 @@ object VScreenPerception {
      * Taken before an action, it tells the waits what not to wait for (see [MotionTrack]).
      */
     /** 1.3.0: an action of ours on [displayId] just happened (its motion is not the page's own). */
-    fun noteAction(displayId: Int, spanMs: Long = 0L) { val now = SystemClock.elapsedRealtime(); watcher(displayId)?.motion?.action(now - spanMs, now) }
+    fun noteAction(displayId: Int, spanMs: Long = 0L) { val now = SystemClock.elapsedRealtime(); watcher(displayId)?.let { it.actedAt = now; it.motion?.action(now - spanMs, now) } }
 
     /** Opening a page on a reused display must not inherit the previous page's motion mask. */
     fun noteLaunch(displayId: Int, app: String) {
         val w = watcher(displayId) ?: return
         w.motion?.apply { clear(); action(SystemClock.elapsedRealtime()) }
+        w.actedAt = SystemClock.elapsedRealtime()
         w.pace.open(SystemClock.elapsedRealtime(), app)
     }
 
@@ -514,6 +518,8 @@ object VScreenPerception {
             val need = if (commandRunning) w.need else ReadingPace.Need.PLAIN
             val gap = backgroundOcrGap(baseGap, w.changeStreak,
                 commandRunning && ReadingPace.steady(mode, need, mode == ReadingPace.Mode.AUTO && changedSinceOcr && mask(d.displayId)?.mostly == true))
+            // Words are waited for, and what is being read is from before the action: they cannot be in it.
+            if (forced && w.ocrRunning && w.unaskedAt in 1 until w.actedAt) VScreenPaddleOcr.giveWay(fv.first)
             // Nobody asked for this reading: it waits for the picture to rest, and for a reading that is running.
             val later = !forced && changedSinceOcr && mode != ReadingPace.Mode.OFTEN && (VScreenPaddleOcr.busy() ||
                 w.pace.hold(now, mode, need, pkg))
@@ -526,6 +532,9 @@ object VScreenPerception {
                 if (frameCopy != null) {
                     lastOcr = now; w.forceOcr = false; changedSinceOcr = false; w.ocrRunning = true
                     val frameAt = now
+                    // What a command watches for, or the user wants read at once, is read to its end.
+                    val givesWay = !forced && need != ReadingPace.Need.WATCHING && mode != ReadingPace.Mode.OFTEN
+                    w.unaskedAt = if (givesWay) now else 0L
                     val frameEpoch = System.currentTimeMillis()
                     val frameVer = fv.second
                     ocrPool.execute {
@@ -551,8 +560,8 @@ object VScreenPerception {
                                 }
                             }
                             if (!w.running || d.released || isOcrPaused(d.displayId)) return@execute
-                            val r = runCatching { VScreenOcr.recognize(d.displayId, frameCopy, frameVer, accurate = VScreenOcr.accurateEnabled(), by = if (forced) "wait" else "background") }.getOrNull()
-                            if (r != null) { w.ocrMs = r.ms; w.ocrEngine = r.engine }
+                            val r = runCatching { VScreenOcr.recognize(d.displayId, frameCopy, frameVer, accurate = VScreenOcr.accurateEnabled(), by = if (forced) "wait" else "background", givesWay = givesWay) }.getOrNull()
+                            if (r != null && r.error == null) { w.ocrMs = r.ms; w.ocrEngine = r.engine }
                             if (r != null && r.error == null && w.running && !d.released) {
                                 val (words, boxes) = if (uniform) emptyList<String>() to emptyMap()
                                 else wordsAndBoxesOf(still(r.items, mask(d.displayId)), a11yPairs)
