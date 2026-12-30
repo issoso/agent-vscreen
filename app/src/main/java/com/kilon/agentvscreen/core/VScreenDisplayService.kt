@@ -542,6 +542,11 @@ class VScreenDisplayService : Binder {
                     val surface = Surface.CREATOR.createFromParcel(data)
                     val vd = create(name, w, h, dpi, requested, surface)
                     val id = vd.display.displayId
+                    // From the later releases of Android 16 the system may put every virtual display into the phone's own
+                    // power group, whatever was asked for: it sleeps with the phone, and who asks has to know that (#161).
+                    val given = grantedFlags(lastFlags, powerGroupOf(vd.display))
+                    if (given != lastFlags) lastRejected = (listOf(lastRejected).filter { it.isNotEmpty() } + "OWN_DISPLAY_GROUP -> put into the phone's power group").joinToString("\n")
+                    lastFlags = given
                     synchronized(displays) {
                         displays[id] = vd
                         meta[id] = intArrayOf(w, h, dpi, lastFlags)
@@ -1110,6 +1115,14 @@ class VScreenDisplayService : Binder {
         return -1
     }
 
+    /** The power group the system put [display] in (0 = the phone's own); null when it cannot be read. */
+    private fun powerGroupOf(display: android.view.Display): Int? = runCatching {
+        val type = Class.forName("android.view.DisplayInfo")
+        val info = type.getDeclaredConstructor().newInstance()
+        if (android.view.Display::class.java.getMethod("getDisplayInfo", type).invoke(display, info) != true) null
+        else type.getField("displayGroupId").getInt(info)
+    }.getOrNull()
+
     /** What went wrong, in one line, for the log on the other side. */
     private fun reason(t: Throwable): String = (if (t is java.lang.reflect.InvocationTargetException) t.cause ?: t else t)
         .let { "${it.javaClass.simpleName}: ${it.message.orEmpty()}".take(400) }
@@ -1122,11 +1135,8 @@ class VScreenDisplayService : Binder {
         try {
             runCatching {
                 val ownGroupFlag = android.view.Display::class.java.getField("FLAG_OWN_DISPLAY_GROUP").getInt(null)
-                val type = Class.forName("android.view.DisplayInfo")
-                val info = type.getDeclaredConstructor().newInstance()
-                val read = android.view.Display::class.java.getMethod("getDisplayInfo", type).invoke(display, info) == true
-                val group = type.getField("displayGroupId").getInt(info)
-                if (display.flags and ownGroupFlag == 0 || !read || group <= 0) "no power group of its own (flags=${display.flags}, group=$group)"
+                val group = powerGroupOf(display)
+                if (display.flags and ownGroupFlag == 0 || group == null || group <= 0) "no power group of its own (flags=${display.flags}, group=$group)"
                 else { block(); null }
             }.getOrElse(::reason)
         } finally {
@@ -2001,7 +2011,7 @@ class VScreenDisplayService : Binder {
         /** A display nobody touched for this long (app gone) is released. */
         const val ORPHAN_MS = 20 * 60_000L
         /** Bump when the protocol changes, so Shizuku restarts an old service process. */
-        const val PROTOCOL = 33
+        const val PROTOCOL = 34
         /** How long an app silenced ahead of its start may take to appear on the screen. */
         const val EXPECTED_MS = 20_000L
         /** Shizuku's reserved "destroy user service" transaction. */
@@ -2045,6 +2055,9 @@ class VScreenDisplayService : Binder {
             out += PUBLIC or OWN_CONTENT_ONLY
             return out
         }
+
+        /** The flags as they came out: a group of its own only counts when the system did give one. */
+        internal fun grantedFlags(asked: Int, group: Int?): Int = if (group == 0) asked and OWN_DISPLAY_GROUP.inv() else asked
 
         fun isTrusted(flags: Int) = flags and TRUSTED != 0
         fun keepsMainFocus(flags: Int) = flags and STEAL_TOP_FOCUS_DISABLED != 0

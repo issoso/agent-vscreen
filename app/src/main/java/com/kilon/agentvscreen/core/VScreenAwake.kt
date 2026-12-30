@@ -249,7 +249,11 @@ object VScreenAwake {
         val wasOff = screenOff
         // Lighting the phone wakes every display. With its screen on already that shows nobody anything new.
         val phone = if (wasOff) light && VScreenStore.phoneScreenMode.value == VScreenStore.PhoneScreenMode.WAKE_WHEN_NEEDED else alone
-        if (!alone && !phone) return tr(S.vscreen_awake_the_screen_is_asleep_state, was) + keepScreenHint()
+        if (!alone && !phone) {
+            // With the phone on it is not asleep, only just made or just lit: it comes on by itself.
+            if (!wasOff && awaitDisplayOn(displayId)) return null
+            return tr(S.vscreen_awake_the_screen_is_asleep_state, was) + keepScreenHint()
+        }
         val now = monoClockMs()
         val targeted = alone && (lastTargetedWakeFailMs == Long.MIN_VALUE || now - lastTargetedWakeFailMs >= TARGET_WAKE_FAIL_COOLDOWN_MS) &&
             targetedWakeBudget.allow(now)

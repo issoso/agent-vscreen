@@ -337,6 +337,27 @@ class DisplayKeepAwakeTest {
         assertEquals("ensureDisplay calls keepDisplayAwake once; keeperStep must not duplicate it", 1, keepCalls)
     }
 
+    /** #161: from the later releases of Android 16 on, a group of its own may be asked for, accepted and not given. */
+    @Test
+    fun aScreenPutIntoThePhonesGroupIsKnownToSleepWithIt() {
+        assertTrue(VScreenAwake.canWakeAloneFlags(VScreenDisplayService.grantedFlags(ownGroupFlags, 3)))
+        assertTrue("not known is not refused", VScreenAwake.canWakeAloneFlags(VScreenDisplayService.grantedFlags(ownGroupFlags, null)))
+        val flags = VScreenDisplayService.grantedFlags(ownGroupFlags, 0)
+        assertFalse(VScreenAwake.canWakeAloneFlags(flags))
+        assertTrue(VScreenDisplayService.isTrusted(flags))
+        // The phone is off and a command needs the screen: the phone is lit, and nothing else is tried first.
+        var state = Display.STATE_OFF; var alone = 0
+        VScreenAwake.stateOfFn = { state }
+        VScreenAwake.wakeDisplayFn = { alone++; false }
+        VScreenAwake.sleepFn = { now += it; state = Display.STATE_ON }
+        VScreenAwake.ensureDisplay(displayId, flags, released = false, parked = false)
+        assertEquals(1, lit.size); assertEquals(0, alone)
+        // Just made, with the phone on: it comes on by itself and nothing is said.
+        VScreenAwake.setScreenOffForTest(false); state = Display.STATE_UNKNOWN
+        assertNull(VScreenAwake.ensureDisplay(displayId, flags, released = false, parked = false))
+        assertEquals(1, lit.size)
+    }
+
     /** A task that begins while the keeper of the last one is ending is kept awake too. */
     @Test
     fun workThatBeginsWhileTheKeeperEndsIsKeptAwake() {
