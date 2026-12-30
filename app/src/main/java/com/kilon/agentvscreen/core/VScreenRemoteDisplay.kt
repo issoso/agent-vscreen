@@ -764,12 +764,20 @@ internal object VScreenRemoteDisplay {
     }
 
     /** False when the target is ineligible or the installed Android/service has no targeted wake API. */
-    fun wakeDisplay(displayId: Int): Boolean = binder?.isBinderAlive == true &&
-        call(VScreenDisplayService.WAKE_DISPLAY, { it.writeInt(displayId) }) { it.readInt() == 1 }.getOrDefault(false)
+    fun wakeDisplay(displayId: Int): Boolean = powered("wake", VScreenDisplayService.WAKE_DISPLAY, displayId)
 
     /** False when the target is ineligible or the installed Android/service has no per-display userActivity API. */
-    fun keepDisplayAwake(displayId: Int): Boolean = binder?.isBinderAlive == true &&
-        call(VScreenDisplayService.KEEP_DISPLAY_AWAKE, { it.writeInt(displayId) }) { it.readInt() == 1 }.getOrDefault(false)
+    fun keepDisplayAwake(displayId: Int): Boolean = powered("keep awake", VScreenDisplayService.KEEP_DISPLAY_AWAKE, displayId)
+
+    /** Why the last such call was refused: every few seconds the same answer is one line in the log. */
+    private val refused = java.util.concurrent.ConcurrentHashMap<Int, String>()
+    private fun powered(what: String, code: Int, displayId: Int): Boolean {
+        val why = if (binder?.isBinderAlive != true) "no screen service"
+            else call(code, { it.writeInt(displayId) }) { it.readString() }.getOrElse { it.message ?: it.javaClass.simpleName }
+        if (why == null) refused.remove(code)
+        else if (refused.put(code, why) != why) AppLogger.warning(TAG, "display $displayId: $what refused: $why")
+        return why == null
+    }
 
     fun touch(displayId: Int) {
         if (binder?.isBinderAlive != true) return

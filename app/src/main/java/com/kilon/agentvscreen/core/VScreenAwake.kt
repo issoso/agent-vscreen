@@ -311,12 +311,14 @@ object VScreenAwake {
         if (displayId == null || released || parked) return CHECK_MS
         val ownGroup = canWakeAloneFlags(flags) && displayId != Display.DEFAULT_DISPLAY
         if (stateOfDisplay(displayId) == Display.STATE_ON) {
-            lastKeepAwakeOk = ownGroup && phoneLocked() && keepDisplayAwakeFn(displayId)
-            return if (lastKeepAwakeOk) KEEP_AWAKE_MS else CHECK_MS
+            val locked = ownGroup && phoneLocked()
+            lastKeepAwakeOk = locked && keepDisplayAwakeFn(displayId)
+            // Refused once, it is tried again as soon: at the slow pace the screen would sleep before the next try.
+            return if (locked) KEEP_AWAKE_MS else CHECK_MS
         }
         lastKeepAwakeOk = false
         ensureDisplay(displayId, flags, released, parked, light = false, onWoken = onWoken)
-        return if (ownGroup && stateOfDisplay(displayId) == Display.STATE_ON && lastKeepAwakeOk) KEEP_AWAKE_MS else CHECK_MS
+        return if (ownGroup && phoneLocked() && stateOfDisplay(displayId) == Display.STATE_ON) KEEP_AWAKE_MS else CHECK_MS
     }
 
     /** Start the keeper if work is pending (called on screen off, on the timer, and on lifecycle changes). */
@@ -362,7 +364,12 @@ object VScreenAwake {
                         }
                     }
                 } catch (_: InterruptedException) {
-                } finally { releaseLock(); syncScreenLock() }
+                } finally {
+                    synchronized(this@VScreenAwake) { if (keeper === Thread.currentThread()) keeper = null }
+                    releaseLock(); syncScreenLock()
+                    // Work that began while this one was ending found it alive and started none of its own.
+                    if (needed()) kick("again")
+                }
             }.apply { isDaemon = true; name = "vscreen-awake"; start() }
         }
     }

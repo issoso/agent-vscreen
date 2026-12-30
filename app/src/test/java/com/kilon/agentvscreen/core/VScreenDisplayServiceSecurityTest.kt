@@ -6,6 +6,7 @@ import android.os.PowerManager
 import com.kilon.agentvscreen.BuildConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -139,7 +140,7 @@ class VScreenDisplayServiceSecurityTest {
                     assertTrue(svc.transact(tx, data, reply, 0))
                     reply.setDataPosition(0)
                     assertEquals(0, reply.readInt())
-                    assertEquals("tx=$tx must refuse display $id", 0, reply.readInt())
+                    assertNotNull("tx=$tx must refuse display $id, and say why", reply.readString())
                 } finally { data.recycle(); reply.recycle() }
             }
         }
