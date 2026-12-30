@@ -55,6 +55,9 @@ internal class LiveSpeech(private val voice: Model) {
     /** How long a voice was heard since [open], pauses left out. */
     var spokenMs = 0; private set
 
+    /** For the log: 32 ms pieces with a voice too faint to be the user's. */
+    var fainter = 0; private set
+
     private val past = FloatArray(LOW.size + LiveVoice.PIECE)
     private val chunk = FloatArray(CHUNK)
     private var n = 0
@@ -87,6 +90,7 @@ internal class LiveSpeech(private val voice: Model) {
         level += (db - level) * if (db > level) 0.5 else 0.12
         val near = level > user - FAR_DB && level > FAINT_DB
         if (p >= ON && level > user) user += (level - user) * 0.3
+        if (p >= ON && !near) fainter++
         user = max(NOTHING_DB, user - FORGET_DB * CHUNK_S)
         if (p >= (if (open) OFF else ON) && near) { up++; down = 0; if (open) spokenMs += 32 }
         else if (++down > 2) up = 0

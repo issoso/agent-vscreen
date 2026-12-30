@@ -218,7 +218,7 @@ class LiveShotTest {
             shoot("live-voice-corrects", session(working.copy(talk = Live.Talk.USER, lines = listOf(spoken, hear("正在打开 Telegram"), spoken.copy(id = "voice-2", clip = Live.Clip(1_100, spoken.clip!!.bars.take(11)))))))
             // Spoken to while it works: the status says what is done, and the deeds go on under what is said.
             fun did(vararg d: Pair<Live.Deed, Int>) = Live.Line(Live.Who.DEED, "", deeds = mapOf(*d))
-            shoot("live-voice-while-acting", session(working.copy(talk = Live.Talk.USER, acting = true, lines = listOf(say("打开电报，找到上周的合同"), did(Live.Deed.OPEN to 1, Live.Deed.TAP to 5, Live.Deed.SWIPE to 2),
+            shoot("live-voice-while-acting", session(working.copy(talk = Live.Talk.USER, acting = true, lines = listOf(spoken, Live.Line(Live.Who.TASK, "打开 Telegram，找到上周收到的合同并告诉我签字日期", "task-1"), did(Live.Deed.OPEN to 1, Live.Deed.TAP to 5, Live.Deed.SWIPE to 2),
                 spoken.copy(id = "voice-2", open = true), did(Live.Deed.TAP to 2, Live.Deed.TYPE to 1)))))
             Live.sound.user = 0f
             shoot("live-voice-thinking", session(working.copy(phase = Live.Phase.READY, talk = Live.Talk.PENDING, lines = listOf(spoken))))

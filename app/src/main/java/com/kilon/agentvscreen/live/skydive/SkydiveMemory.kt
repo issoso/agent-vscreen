@@ -27,7 +27,7 @@ internal class SkydiveMemory(private val file: File, private val account: String
         val loose get() = kind == "observation" || kind == "image_header" || kind == "system_prompt"
         val words get() = kind == "user_text" || kind == "assistant_text"
     }
-    /** What the user asked for, as the service understood it. [heard]: it was said aloud, and [request] is its text. */
+    /** What the user asked for. [heard]: it was said aloud, and [request] is the model's summary of it ("spoken_summary"), never a transcript. */
     class Task(val id: Long, val title: String, val request: String, val heard: Boolean, val done: Boolean)
 
     private var number = 0L

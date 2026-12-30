@@ -82,8 +82,9 @@ class LiveVoice internal constructor(private val told: Told, private val model: 
     /** Null until its model is there, and without one: then loudness decides, and everything is sent. */
     @Volatile private var speech: LiveSpeech? = null
     private val sentAsSilence = java.util.concurrent.atomic.AtomicInteger()
-    /** For the log: how it is told that the user speaks, and how much of the room was kept from the model. */
-    internal val facts get() = "${if (speech != null) "speech model" else "loudness"}, ${sentAsSilence.get() / 100} s of the room sent as silence"
+    private val loud = Loudness()
+    /** For the log: how it is told that the user speaks, how much was kept from the model, and whether the microphone hears them well. */
+    internal val facts get() = "${speech?.let { "speech model, ${it.fainter * 32 / 1000} s of fainter voices" } ?: "loudness"}, ${sentAsSilence.get() / 100} s of the room sent as silence, $loud"
 
     /** Whether the user is recorded. What they said before it was switched off is still sent. */
     fun record(want: Boolean) {
@@ -197,6 +198,7 @@ class LiveVoice internal constructor(private val told: Told, private val model: 
             val echo = sinceModel < ECHO
             if (echo) sinceModel++
             gate.hear(if (echo) -120.0 else db)
+            if (!echo) loud.add(speaking, db)
             try { speech?.let { if (echo) it.rest() else it.hear(p) } }
             catch (e: ai.onnxruntime.OrtException) { AppLogger.warning("Live", "speech model: ${e.message}"); speech = null }
             val s = speech
@@ -230,6 +232,15 @@ class LiveVoice internal constructor(private val told: Told, private val model: 
     override fun close() {
         synchronized(lock) { over = true; on = false; waiting.clear(); lock.notifyAll(); ears.also { ears = null } }?.close()
         Live.sound.model = 0f
+    }
+
+    /** How loud the user and the room are on average. */
+    private class Loudness {
+        private val sum = DoubleArray(2)
+        private val n = IntArray(2)
+        @Synchronized fun add(user: Boolean, db: Double) { val i = if (user) 0 else 1; sum[i] += db; n[i]++ }
+        @Synchronized override fun toString() = "user ${of(0)} dB, room ${of(1)} dB"
+        private fun of(i: Int) = if (n[i] == 0) "-" else "${(sum[i] / n[i]).toInt()}"
     }
 
     /** Speech, told from the room by how loud it is. The room is what the pauses sound like. */

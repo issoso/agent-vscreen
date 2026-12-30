@@ -52,9 +52,9 @@ internal object SkydiveSignal {
         Answer and report in the user's language with a short label. To explain or point something out, draw on the screen and do not tap. Drawings lie over the video and go away when the page is touched or scrolled.
         Payments and steps that cannot be undone are confirmed by the user on the phone; wait for the picture to change.
     """.trimIndent()
-    /** Added when the user can be heard. The model gets their voice as it comes, but by habit waits for the end of a request. */
+    /** Added when the user can be heard. When to begin is left to the model: pressed to act on half a sentence, it takes the half for the whole. */
     private val HEARD = """
-        The user talks to you while you work. Do not wait for them to finish: as soon as the first part of a sentence names something you can do, such as an app to open, start with it, and go on as the rest comes. Whatever they say later adds to the request or corrects it: change course at once from where the screen is now, without asking and without starting over. Only a step that cannot be undone, like sending, buying or deleting, waits until the request is complete.
+        The user talks to you while you work. Whatever they say later adds to the request or corrects it: change course at once from where the screen is now, without asking and without starting over. Only a step that cannot be undone, like sending, buying or deleting, waits until the request is complete.
     """.trimIndent()
     /** To a model that has its memory back: what the user left unfinished is not taken up unasked. */
     private const val GOES_ON = "This goes on with an earlier conversation. Do nothing until the user says something, and finish what was left open only if they ask for it."
@@ -64,7 +64,7 @@ internal object SkydiveSignal {
     internal fun context(history: List<Live.Line>, heard: Boolean = false, remembers: Boolean = false): String {
         val start = if (heard) "$CONTEXT\n$HEARD" else CONTEXT
         if (remembers) return "$start\n$GOES_ON"
-        val said = history.filter { it.text.isNotEmpty() }.mapNotNull { l -> when (l.who) { Live.Who.USER -> "User: "; Live.Who.MODEL -> "You: "; Live.Who.NOTE, Live.Who.DEED -> null }?.plus(l.text) }
+        val said = history.filter { it.text.isNotEmpty() }.mapNotNull { l -> when (l.who) { Live.Who.USER, Live.Who.TASK -> "User: "; Live.Who.MODEL -> "You: "; Live.Who.NOTE, Live.Who.DEED -> null }?.plus(l.text) }
         return if (said.isEmpty()) start else "$start\n$GOES_ON So far:\n" + said.joinToString("\n").takeLast(HISTORY)
     }
 

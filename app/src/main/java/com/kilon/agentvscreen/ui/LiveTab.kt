@@ -401,7 +401,7 @@ private fun SessionTrouble(live: Live.State, p: LiveProvider) {
         fault.kind == LiveFault.Kind.NO_ACCESS -> tr(S.live_help_change_account) to { Live.leave(ctx); p.account.signOut(ctx) }
         fault.kind == LiveFault.Kind.SAFETY || fault.kind == LiveFault.Kind.PROTOCOL -> null
         else -> {
-            val asked = live.lines.lastOrNull { it.who == Live.Who.USER }?.text?.takeIf { it.isNotEmpty() }
+            val asked = Live.asked(live.lines)
             if (asked == null && !live.voice) null else tr(S.live_help_try_again) to { Live.start(ctx, asked, live.voice) }
         }
     }

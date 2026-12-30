@@ -64,6 +64,8 @@ object Live {
         RETURNING,
     }
     enum class Who { USER, MODEL, NOTE,
+        /** What the model took the user's spoken words to ask for. Its words, not theirs: the vendor gives no transcript. */
+        TASK,
         /** What the model did on the screen between two things that were said ([Line.deeds]). */
         DEED,
     }
@@ -72,9 +74,11 @@ object Live {
     data class Clip(val ms: Int, val bars: List<Int>) {
         operator fun plus(o: Clip) = Clip(ms + o.ms, squeezed((bars + o.bars).map { it / 100f }))
     }
-    /** [id], [open]: a line that is still being written or said. [clip]: it was said; the words come later, if at all, and under a name of their own ([heard]). [by]: the agent that asked, when it was not the user. */
-    data class Line(val who: Who, val text: String, val id: String? = null, val open: Boolean = false, val clip: Clip? = null, val by: String? = null, val heard: String? = null, val deeds: Map<Deed, Int> = emptyMap()) {
+    /** [id], [open]: a line that is still being written or said. [clip]: it was said aloud, and is only seen; what the model made of it is a [Who.TASK]. [by]: the agent that asked, when it was not the user. */
+    data class Line(val who: Who, val text: String, val id: String? = null, val open: Boolean = false, val clip: Clip? = null, val by: String? = null, val deeds: Map<Deed, Int> = emptyMap()) {
         val spoken get() = who == Who.USER && text.isEmpty() && (open || clip != null)
+        /** It asks for something: in the user's own words or in the model's. */
+        val asks get() = who == Who.USER || who == Who.TASK
     }
     /** Who is heard at this moment. */
     enum class Talk {
@@ -169,9 +173,7 @@ object Live {
     private const val ANSWER_MS = 60_000L
     /** An answer that takes longer than this may not come: the page no longer says that it is on its way. */
     private const val PENDING_MS = 10_000L
-    /** Someone who goes on after a shorter pause is still saying the same thing. */
-    private const val SAME_BREATH_MS = 4_000L
-    /** While there are no words for it yet, longer: a row of short sounds with nothing between them tells nobody anything. */
+    /** Someone who goes on after a shorter pause is still saying the same thing: a row of short sounds with nothing between them tells nobody anything. */
     private const val SAME_SOUND_MS = 8_000L
     /** Between two steps the model looks and thinks: it is still at it. */
     private const val ACTING_MS = 2_500L
@@ -219,7 +221,7 @@ object Live {
         LiveNotice.cancel(app)
         _state.value = State(Phase.STARTING, voice = voice, mic = voice, since = Clock.monoMs(), id = from?.id ?: Clock.wallMs(),
             // The ids are the last connection's: this one counts anew.
-            lines = from?.lines.orEmpty().map { it.copy(id = null, heard = null) })
+            lines = from?.lines.orEmpty().map { it.copy(id = null) })
         if (voice) HostService.setMic(true)
         val turn = Turn(lastTurn)
         lastTurn = turn
@@ -285,12 +287,15 @@ object Live {
         val rest = if (at < 0) lines else lines.filterIndexed { i, _ -> i != at }
         if (t.isEmpty() && !l.spoken && l.deeds.isEmpty()) return rest
         if (l.who == Who.MODEL && !l.open) {
-            val turn = rest.drop(rest.indexOfLast { it.who == Who.USER } + 1)
+            val turn = rest.drop(rest.indexOfLast { it.asks } + 1)
             if (turn.any { it.who == Who.MODEL && !it.open && it.text == t }) return rest
         }
         val new = l.copy(text = t)
         return if (at < 0) (lines + new).takeLast(LINES) else lines.toMutableList().also { it[at] = new }
     }
+
+    /** What was asked for last; null when it was said aloud and the model has not told what it made of it. */
+    internal fun asked(lines: List<Line>): String? = lines.lastOrNull { it.asks }?.text?.takeIf { it.isNotEmpty() }
 
     /** Something was said in it: notes and deeds alone are no conversation. */
     internal fun talked(lines: List<Line>) = lines.any { it.who == Who.USER || it.who == Who.MODEL }
@@ -305,26 +310,26 @@ object Live {
     }
 
     /**
-     * What the user said aloud is known in words now, perhaps while they already say the next thing: the words belong to
-     * what was said last and has none, and stand for all that was said without an answer before it. The same [id] again
-     * replaces them.
+     * The model tells what it took the user's speech for, perhaps while they already say the next thing: it stands under
+     * what was said last and has none yet, and all that was said without an answer before that is one with it. The same
+     * [id] again replaces the words.
      */
-    internal fun worded(lines: List<Line>, id: String, text: String): List<Line> {
-        val again = lines.indexOfFirst { it.heard == id }
-        if (again >= 0) return lines.toMutableList().also { it[again] = it[again].copy(text = text.trim()) }
+    internal fun understood(lines: List<Line>, id: String, text: String): List<Line> {
+        val task = Line(Who.TASK, text.trim(), id)
+        if (lines.any { it.id == id }) return added(lines, task)
+        fun free(i: Int) = lines[i].spoken && lines.getOrNull(i + 1)?.who != Who.TASK
         val answered = lines.indexOfLast { it.who == Who.MODEL }
-        val at = lines.indexOfLast { it.spoken && !it.open }.takeIf { it > answered } ?: lines.indexOfLast { it.spoken }
-        if (at < 0) return added(lines, Line(Who.USER, text, heard = id))
-        val since = lines.take(at).indexOfLast { it.who == Who.MODEL || it.who == Who.USER && !it.spoken }
+        val at = lines.indices.lastOrNull { it > answered && free(it) && !lines[it].open } ?: lines.indices.lastOrNull(::free) ?: return added(lines, task)
+        val since = lines.take(at).indexOfLast { it.who == Who.MODEL || it.asks && !it.spoken }
         val whole = lines.subList(since + 1, at + 1).filter { it.spoken }.mapNotNull { it.clip }.reduceOrNull(Clip::plus)
-        return lines.mapIndexedNotNull { i, l -> if (i == at) l.copy(text = text.trim(), heard = id, clip = whole) else l.takeUnless { i in since + 1 until at && it.spoken } }
+        return lines.flatMapIndexed { i, l -> if (i == at) listOf(l.copy(clip = whole), task) else if (i in since + 1 until at && l.spoken) emptyList() else listOf(l) }
     }
-    /** The user begins ([open]) or stops saying the line [id], which may have words by now; [clip]: how it sounds so far. */
+    /** The user begins ([open]) or stops saying the line [id]; [clip]: how it sounds so far. */
     internal fun voiced(lines: List<Line>, id: String, open: Boolean, clip: Clip?): List<Line> =
-        if (lines.any { it.id == id }) lines.map { if (it.id == id) it.copy(open = open, clip = clip) else it }.filterNot { it.id == id && !open && clip == null && it.text.isEmpty() }
+        if (lines.any { it.id == id }) lines.map { if (it.id == id) it.copy(open = open, clip = clip) else it }.filterNot { it.id == id && !open && clip == null }
         else added(lines, Line(Who.USER, "", id, open, clip))
     /** [lines] once nobody writes or speaks any more. */
-    internal fun still(lines: List<Line>): List<Line> = lines.mapNotNull { if (!it.open) it else if (it.who == Who.USER && it.text.isNotEmpty()) it.copy(open = false) else null }
+    internal fun still(lines: List<Line>): List<Line> = lines.filterNot { it.open }
 
     /** Whether a session that lost its connection this way is worth taking up again. */
     internal fun returns(f: LiveFault?): Boolean = f == null || f.again || f.kind == LiveFault.Kind.NETWORK || f.kind == LiveFault.Kind.MEDIA || f.detail == "session_expired"
@@ -382,7 +387,8 @@ object Live {
         fun begin(text: String?, on: String?) {
             ear.record(voice)
             // Trying again what did not get through: it stands there already.
-            if (text != null) { if (before.lastOrNull()?.let { it.who == Who.USER && it.text == text } != true) line(Line(Who.USER, text, by = errand?.call?.tokenName)); first += text }
+            val stands = before.lastOrNull { it.asks }?.takeIf { it.text == text && (it.who == Who.TASK || it === before.last()) } != null
+            if (text != null) { if (!stands) line(Line(Who.USER, text, by = errand?.call?.tokenName)); first += text }
             turn.begin()
             onWorker {
                 scope.launch { watch() }
@@ -481,7 +487,7 @@ object Live {
                     }
                     val lines = _state.value.lines
                     if (working) synchronized(first) {
-                        if (first.isEmpty()) first += RESUME + (lines.lastOrNull { it.who == Who.USER }?.text?.takeIf { it.isNotEmpty() }?.let { ": $it" } ?: ".")
+                        if (first.isEmpty()) first += RESUME + (asked(lines)?.let { ": $it" } ?: ".")
                     }
                     try { join(still(lines)); break }
                     catch (e: LiveFault) {
@@ -598,8 +604,8 @@ object Live {
             override fun began() {
                 if (closed) return
                 lastAt.set(Clock.monoMs())
-                breath = _state.value.lines.lastOrNull { it.who == Who.USER || it.who == Who.MODEL }
-                    ?.takeIf { it.id == "voice-$clips" && Clock.monoMs() - spokenAt < if (it.text.isEmpty()) SAME_SOUND_MS else SAME_BREATH_MS }?.clip
+                breath = _state.value.lines.lastOrNull { it.asks || it.who == Who.MODEL }
+                    ?.takeIf { it.id == "voice-$clips" && Clock.monoMs() - spokenAt < SAME_SOUND_MS }?.clip
                 if (breath == null) clips++
                 _state.update { if (closed) it else it.copy(talk = Talk.USER, lines = voiced(it.lines, "voice-$clips", open = true, breath)) }
             }
@@ -682,7 +688,7 @@ object Live {
             }
             override fun said(text: String) { if (!off) { talk(Talk.NOBODY, only = Talk.PENDING); line(Line(Who.MODEL, text)) } }
             override fun note(text: String) { if (!off) line(Line(Who.NOTE, text)) }
-            override fun heard(id: String, text: String) { if (!off) _state.update { it.copy(lines = worded(it.lines, id, text)) } }
+            override fun understood(id: String, text: String) { if (!off) _state.update { it.copy(lines = understood(it.lines, id, text)) } }
             override fun done(text: String) {
                 if (off || answer() != null) return
                 line(Line(Who.MODEL, text))
@@ -780,14 +786,14 @@ object Live {
         }
 
         /** What the model last said to what it was last asked. */
-        private fun answer(): String? = _state.value.lines.let { l -> l.drop(l.indexOfLast { it.who == Who.USER } + 1).lastOrNull { it.who == Who.MODEL && !it.open }?.text }
+        private fun answer(): String? = _state.value.lines.let { l -> l.drop(l.indexOfLast { it.asks } + 1).lastOrNull { it.who == Who.MODEL && !it.open }?.text }
 
         /** The model says it is done: tell a user who went on with something else. An agent tells them itself. */
         private fun tellAway() {
             if (AppFront.visible || errand != null) return
             val answer = answer()
             untold = answer == null
-            LiveNotice.answer(app, provider.title, _state.value.lines.lastOrNull { it.who == Who.USER }?.text?.takeIf { it.isNotEmpty() } ?: provider.title, answer ?: return)
+            LiveNotice.answer(app, provider.title, asked(_state.value.lines) ?: provider.title, answer ?: return)
         }
 
         @Synchronized private fun drop(pending: List<LiveStep> = emptyList()) {
@@ -819,7 +825,7 @@ object Live {
 
         private val seconds get() = ((Clock.monoMs() - began) / 1000).toInt()
         private fun save(lines: List<Line>, fault: LiveFault?) {
-            if (talked(lines)) LiveLog.put(app, LiveLog.Entry(id, provider.id, secondsBefore + seconds, voice, lines.map { it.copy(id = null, heard = null) }, fault?.text, Clock.wallMs(), open = users(lines)))
+            if (talked(lines)) LiveLog.put(app, LiveLog.Entry(id, provider.id, secondsBefore + seconds, voice, lines.map { it.copy(id = null) }, fault?.text, Clock.wallMs(), open = users(lines)))
         }
         /** Whether the user has a part in it; an agent's task alone does not take their page. */
         private fun users(lines: List<Line>) = errand == null || lines.any { it.who == Who.USER && it.by == null }

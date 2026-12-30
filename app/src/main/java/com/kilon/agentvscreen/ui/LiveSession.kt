@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.runtime.Composable
@@ -284,12 +286,19 @@ internal fun Bubble(l: Live.Line) {
         Live.Who.USER -> Box(Modifier.fillMaxWidth().padding(start = 48.dp), contentAlignment = Alignment.CenterEnd) {
             Column(Modifier.clip(RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp)).background(c.primary).padding(horizontal = 14.dp, vertical = 9.dp)) {
                 l.by?.let { Text(it, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.onPrimary.copy(alpha = 0.7f)) }
-                if (l.spoken) Said(l, c.onPrimary) else Text(if (l.open) l.text + " ▍" else l.text, fontSize = 15.sp, lineHeight = 21.sp, color = c.onPrimary)
+                if (l.spoken) Said(l, c.onPrimary) else Text(l.text, fontSize = 15.sp, lineHeight = 21.sp, color = c.onPrimary)
             }
         }
         Live.Who.MODEL -> Box(Modifier.fillMaxWidth().padding(end = 48.dp)) {
             Text(if (l.open) l.text + " ▍" else l.text, fontSize = 15.sp, lineHeight = 21.sp, color = c.onSurface,
                 modifier = Modifier.clip(RoundedCornerShape(18.dp, 18.dp, 18.dp, 5.dp)).background(c.surfaceContainer).padding(horizontal = 14.dp, vertical = 9.dp))
+        }
+        Live.Who.TASK -> Box(Modifier.fillMaxWidth().padding(end = 48.dp)) {
+            val shape = RoundedCornerShape(18.dp, 18.dp, 18.dp, 5.dp)
+            Row(Modifier.clip(shape).border(1.dp, c.primary.copy(alpha = 0.35f), shape).padding(start = 11.dp, end = 14.dp, top = 9.dp, bottom = 9.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Icon(Icons.Outlined.Hearing, tr(S.live_understood), tint = c.primary, modifier = Modifier.padding(top = 2.dp).size(17.dp))
+                Text(l.text, fontSize = 15.sp, lineHeight = 21.sp, color = c.onSurface)
+            }
         }
         Live.Who.NOTE -> Text(l.text, fontSize = 13.sp, lineHeight = 18.sp, color = Palette.stopped, modifier = Modifier.padding(horizontal = 6.dp))
         Live.Who.DEED -> Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

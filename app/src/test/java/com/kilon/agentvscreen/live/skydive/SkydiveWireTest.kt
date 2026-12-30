@@ -200,7 +200,7 @@ class SkydiveWireTest {
         try {
             val told = ArrayList<String>()
             val events = object : LiveEvents by heard {
-                override fun heard(id: String, text: String) { told += "$id $text" }
+                override fun understood(id: String, text: String) { told += "$id $text" }
                 override fun done(text: String) { told += text }
             }
             val w = SkydiveWire({ sent += JSONObject(it) }, events, memory = SkydiveMemory(java.io.File(dir, "1.json"), "me", disk).offer())

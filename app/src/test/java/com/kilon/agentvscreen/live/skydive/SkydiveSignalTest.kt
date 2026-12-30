@@ -31,11 +31,12 @@ class SkydiveSignalTest {
         assertFalse(SkydiveSignal.body("v=0", LiveSpec(null, emptyMap())).getJSONObject("session").has("model"))
     }
 
-    @Test fun aModelThatIsSpokenToBeginsBeforeTheSentenceEnds() {
+    @Test fun aModelThatIsSpokenToTakesCorrectionsAndIsNotHurried() {
         val plain = SkydiveSignal.context(emptyList()); val heard = SkydiveSignal.context(emptyList(), heard = true)
         assertTrue(heard.startsWith(plain))
-        for (w in listOf("Do not wait for them to finish", "change course at once", "cannot be undone")) assertTrue(w, w in heard)
-        assertFalse("nobody is heard in a written session", "Do not wait for them to finish" in plain)
+        for (w in listOf("corrects it", "change course at once", "cannot be undone")) assertTrue(w, w in heard)
+        assertFalse("half a sentence is not the request", "Do not wait" in heard)
+        assertFalse("nobody is heard in a written session", "change course at once" in plain)
     }
 
     @Test fun whatWasSaidAloudIsNotToldAsAnEmptyLine() {

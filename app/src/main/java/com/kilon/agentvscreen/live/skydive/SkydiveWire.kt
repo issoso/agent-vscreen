@@ -144,9 +144,9 @@ internal class SkydiveWire(
         }
     }
 
-    /** The words of what was said aloud, and what a task came to when nothing else was said about it. */
+    /** What the model made of what was said aloud, and what a task came to when nothing else was said about it. */
     private fun learned(tasks: List<SkydiveMemory.Task>) = tasks.forEach { t ->
-        if (t.heard && t.request.isNotBlank()) events.heard("task-${t.id}", t.request)
+        if (t.heard && t.request.isNotBlank()) events.understood("task-${t.id}", t.request)
         if (t.done && t.title.isNotBlank()) events.done(t.title)
     }
 
