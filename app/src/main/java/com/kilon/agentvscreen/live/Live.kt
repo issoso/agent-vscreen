@@ -317,7 +317,9 @@ object Live {
     internal fun understood(lines: List<Line>, id: String, text: String): List<Line> {
         val task = Line(Who.TASK, text.trim(), id)
         if (lines.any { it.id == id }) return added(lines, task)
-        fun free(i: Int) = lines[i].spoken && lines.getOrNull(i + 1)?.who != Who.TASK
+        // One request may become several tasks: only what was said after the last one is still without.
+        val told = lines.indexOfLast { it.who == Who.TASK }
+        fun free(i: Int) = i > told && lines[i].spoken
         val answered = lines.indexOfLast { it.who == Who.MODEL }
         val at = lines.indices.lastOrNull { it > answered && free(it) && !lines[it].open } ?: lines.indices.lastOrNull(::free) ?: return added(lines, task)
         val since = lines.take(at).indexOfLast { it.who == Who.MODEL || it.asks && !it.spoken }
@@ -630,6 +632,9 @@ object Live {
         private fun talk(t: Talk, only: Talk? = null) = _state.update { if (closed || (only != null && it.talk != only)) it else it.copy(talk = t) }
         private fun acting(now: Boolean) = _state.update { if (closed) it else it.copy(acting = now) }
         @Volatile private var stepAt = 0L
+        /** For the log: how long the hands stood still between two batches of steps, and how many batches came while they moved. */
+        private val gaps = ArrayList<Long>()
+        private var flowing = 0
         private val deeds = Deeds()
         /** The words [s] writes, if it writes any. */
         private fun spell(s: LiveStep) = s.commands.forEach { c -> ((c as? LiveCommand.Draw)?.mark?.shape as? Shape.Words)?.let { line(Line(Who.MODEL, it.text, s.id)) } }
@@ -714,6 +719,7 @@ object Live {
         @Synchronized private fun arrived(batch: List<LiveStep>) {
             lastAt.set(Clock.monoMs())
             val ends = batch.any { s -> s.commands.any { it == LiveCommand.Finish || it == LiveCommand.HangUp } }
+            if (busy.get() > 0) flowing++ else if (stepAt > 0 && _state.value.phase == Phase.WORKING) synchronized(ages) { gaps += Clock.monoMs() - stepAt }
             if (ends && busy.get() > 0) {
                 standing = revision.get()
                 drop()
@@ -838,7 +844,7 @@ object Live {
             feed?.off = true
             BackgroundOperation.endLive(manual, pages.get() > 0)
             fact(synchronized(ages) {
-                "${provider.id} ended: ${fault?.message ?: why}; $seconds s, ${screen.sent} pictures, stamps ${screen.exact} exact/${screen.neighbour} nearby, picture to step ${spread(ages)} ms, step ${spread(takes)} ms, rtt ${rtt ?: "-"} ms, "
+                "${provider.id} ended: ${fault?.message ?: why}; $seconds s, ${screen.sent} pictures, stamps ${screen.exact} exact/${screen.neighbour} nearby, picture to step ${spread(ages)} ms, step ${spread(takes)} ms, between steps ${spread(gaps)} ms ($flowing came while one was done), ${hands.blind} presses on something that had changed; ${link?.facts}; ${LivePrefs.options(app, provider).values.joinToString("/")}; "
             } + if (tally.isEmpty()) "no commands" else tally.entries.take(30).joinToString { "${it.key} x${it.value}" })
             if (voice) fact(synchronized(ages) { "${provider.id} voice: $saidTimes times, ${saidMs / 1000} s; ${meanwhile.get()} steps while the user spoke, from the end of speech to the next step ${spread(follows)} ms (${follows.size}); ${ear.facts}" })
             feed?.answered?.countDown()

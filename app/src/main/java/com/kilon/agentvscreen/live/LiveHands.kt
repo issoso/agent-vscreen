@@ -99,6 +99,9 @@ internal class LiveHands(
     /** Waits for the last record: the task it belongs to ends right after. */
     fun close() { scout.shutdownNow(); clerk.shutdown(); clerk.awaitTermination(2, TimeUnit.SECONDS) }
 
+    /** For the log: presses on a place that no longer looked as in the picture they were decided on, though nothing had been done since. */
+    var blind = 0; private set
+
     /** Why the last step was not carried out; a word or a code, for the log. */
     var why = ""; private set
 
@@ -299,6 +302,7 @@ internal class LiveHands(
     private fun checkTarget(basis: LivePicture?, again: Boolean = false) {
         if (!alive()) throw ActionError("STALE_SCREEN", "taken back")
         if (basis?.covered == true || page.moved(basis, screen.latest, x, y, again)) throw ActionError("STALE_SCREEN", MOVED)
+        if (!again && screen.latest?.let { basis?.same(it, x, y) } == false) blind++
     }
 
     private fun tap(basis: LivePicture?): String = act("tap") { d ->

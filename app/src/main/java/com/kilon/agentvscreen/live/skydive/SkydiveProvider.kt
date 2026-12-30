@@ -115,6 +115,7 @@ internal object SkydiveProvider : LiveProvider {
             wire.report(id, outcome, clock?.seconds(atNs) ?: 0.0, modifiers)
         }
         override val rttMs: Int? get() = peer.rttMs
+        override val facts: String get() = peer.facts
         override fun close() { peer.close { wire.close() }; kept?.flush() }
     }
 

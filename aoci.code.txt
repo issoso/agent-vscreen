@@ -252,6 +252,7 @@ LiveNotice.kt[LO1T]: F:用户离开本应用时，用通知送达实时任务的
 ===/<repository>/app/src/main/java/com/kilon/agentvscreen/live/rtc/===
 RtcPeer.kt[RP7E]: F:通用WebRTC连接：H.264视频、可选双向语音与一条数据通道 | R:code:app/src/main/java/com/kilon/agentvscreen/live/LiveScreen.kt,code:app/src/main/java/com/kilon/agentvscreen/live/rtc/ScreenVideo.kt | A:offer,answer,send,mic,post,close | S:所有WebRTC调用在同一线程；告别消息先发完再按依赖次序释放
 ScreenVideo.kt[RV8E]: F:副屏帧转I420、缩放、转正并携带其画面信息送入WebRTC | R:code:app/src/main/java/com/kilon/agentvscreen/live/LiveScreen.kt | A:sizeFor,pictureOf | S:缓冲按引用计数释放；宽高须为偶数
+LineLog.kt[LL4Q]: F:每秒读一次WebRTC计数，会话结束时写一行线路诊断 | R:code:app/src/main/java/com/kilon/agentvscreen/live/rtc/RtcPeer.kt | A:LineLog,add | S:只用于诊断，不影响连接
 Stencil.kt[RS9E]: F:把半透明标注图预先换算后叠到I420画面 | R:code:app/src/main/java/com/kilon/agentvscreen/live/rtc/ScreenVideo.kt | A:Stencil,onto | S:只改动被覆盖的像素，不动行尾填充
 
 ===/<repository>/app/src/main/java/com/kilon/agentvscreen/live/skydive/===
@@ -262,6 +263,9 @@ SkydiveSignal.kt[SG4T]: F:建立Skydive会话的HTTPS握手与拒绝原因归类
 SkydiveWire.kt[SW5E]: F:Skydive数据通道编解码与桌面按键映射 | R:code:app/src/main/java/com/kilon/agentvscreen/live/LiveModel.kt | A:SkydiveWire,SkydiveKeys,faultOf | S:批次缺号即结束会话；只执行ready指令；只有成功的回执带时间，否则整条被拒；收到的记忆必须确认，否则模型不动
 SkydiveMemory.kt[SY6S]: F:保管Skydive一段对话的记忆：应用更新、按新会话交还、超出部分分页，过期与无引用的清除 | R:code:app/src/main/java/com/kilon/agentvscreen/live/skydive/SkydiveWire.kt,code:app/src/main/java/com/kilon/agentvscreen/live/skydive/SkydiveSignal.kt,code:app/src/main/java/com/kilon/agentvscreen/live/LiveLog.kt | A:SkydiveMemory,Reader,Task,offer,update,history,flush | S:更新整体生效或整体拒绝，基准版本不符即拒；只有最近一次交还的连接可写；换账号后不可用
 SkydiveDrawing.kt[SD6T]: F:解析Skydive的图形与画笔标注，含逐步到达的草稿 | R:code:app/src/main/java/com/kilon/agentvscreen/live/LiveMarks.kt | A:TOOLS,mark,rubbed,SkydiveDraft | S:坐标是画面像素；缺少位置的图形不画
+
+===/<repository>/app/src/main/java/org/webrtc/===
+ScreenQuality.kt[SQ7M]: F:给硬件编码器设画质上限，静止画面不再占满线路，换页更快送达 | R:code:app/src/main/java/com/kilon/agentvscreen/live/rtc/RtcPeer.kt | A:ScreenQuality.limit | S:放在WebRTC包内才能改编码参数；库升级后字段变了则退回原样并写日志
 
 ===/<repository>/app/src/main/java/com/kilon/agentvscreen/ui/===
 App.kt[EU8L]: F:应用根容器、底栏导航和二级路由(含连接状态页)，按特权、无障碍、服务和设置状态采集首页共用快照 | R:code:app/src/main/java/com/kilon/agentvscreen/ui/UiUpdates.kt,code:app/src/main/java/com/kilon/agentvscreen/host/Liveness.kt,code:app/src/main/java/com/kilon/agentvscreen/ui/Overview.kt | A:AppRoot,AppHost,AppState,Route,Nav,MiuixPage | S:根状态不以旧短周期轮询触发页面；可见订阅共享后台厂商补采信号，但补采不递增全局刷新计数，也不迁移页面状态读取

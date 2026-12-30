@@ -56,7 +56,7 @@ class LiveTalkTest {
         assertEquals("one bubble for both; what is being said now waits for its own", listOf("a", "", "打开设置", "", ""), w.map { it.text })
         assertEquals(1_000, w[1].clip?.ms); assertTrue(w.last().open)
         val answered = talk(said("voice-1"), model("好"), said("voice-2", open = true))
-        assertEquals("an answered one is over", listOf("", "再来", "好", ""), Live.understood(answered, "task-2", "再来").map { it.text })
+        assertEquals("an answered one is over", listOf("", "好", "", "再来"), Live.understood(answered, "task-2", "再来").map { it.text })
     }
 
     @Test fun deedsAreCountedUntilSomebodySaysSomething() {

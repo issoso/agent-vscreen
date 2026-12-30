@@ -20,9 +20,12 @@ import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpParameters
 import org.webrtc.RtpTransceiver
+import org.webrtc.ScreenQuality
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SoftwareVideoDecoderFactory
+import org.webrtc.VideoCodecInfo
+import org.webrtc.VideoEncoder
 import org.webrtc.VideoEncoderFactory
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
@@ -64,7 +67,7 @@ internal class RtcPeer(
         private const val MIN_BITRATE = 600_000
         private const val START_BITRATE = 2_000_000
         private const val MAX_BITRATE = 3_000_000
-        private const val STATS_S = 4L
+        private const val STATS_S = 1L
         private const val MAX_MESSAGE = 1 shl 18
         private const val FAREWELL_MS = 500L
         private const val SILENCE_MS = 1_500L
@@ -118,7 +121,7 @@ internal class RtcPeer(
         val f = try {
             PeerConnectionFactory.builder()
                 .setOptions(PeerConnectionFactory.Options().apply { if (relayed) { networkIgnoreMask = 0; disableNetworkMonitor = true } })
-                .setVideoEncoderFactory(encoders(hardware)).setVideoDecoderFactory(SoftwareVideoDecoderFactory())
+                .setVideoEncoderFactory(encoders(Limited(hardware))).setVideoDecoderFactory(SoftwareVideoDecoderFactory())
                 .setAudioDeviceModule(device).createPeerConnectionFactory()
         } finally { device.release() }
         factory = f
@@ -181,10 +184,20 @@ internal class RtcPeer(
 
     /** The way to the other side and back, once measured. */
     @Volatile var rttMs: Int? = null; private set
+    private val line = LineLog()
+    /** For the log. */
+    val facts get() = line.toString()
     private fun measure() = post {
         pc?.getStats { r ->
-            r.statsMap.values.filter { it.type == "candidate-pair" && it.members["nominated"] == true }
-                .firstNotNullOfOrNull { it.members["currentRoundTripTime"] as? Double }?.let { rttMs = (it * 1000).toInt() }
+            fun of(type: String) = r.statsMap.values.filter { it.type == type }.map { it.members }
+            val pair = of("candidate-pair").firstOrNull { it["nominated"] == true && it["currentRoundTripTime"] is Number }
+            (pair?.get("currentRoundTripTime") as? Number)?.let { rttMs = (it.toDouble() * 1000).toInt() }
+            val v = of("outbound-rtp").firstOrNull { it["kind"] == "video" } ?: return@getStats
+            fun count(name: String) = (v[name] as? Number)?.toLong() ?: 0L
+            fun seconds(name: String) = (v[name] as? Number)?.toDouble() ?: 0.0
+            line.add(LineLog.Reading(rttMs, (pair?.get("availableOutgoingBitrate") as? Number)?.toLong(),
+                of("remote-inbound-rtp").firstOrNull { it["kind"] == "video" }?.let { (it["fractionLost"] as? Number)?.toDouble() },
+                count("bytesSent"), count("packetsSent"), seconds("totalPacketSendDelay"), count("framesEncoded"), count("qpSum"), seconds("totalEncodeTime")))
         }
     }
 
@@ -259,6 +272,11 @@ internal class RtcPeer(
         override fun onRemoveStream(s: MediaStream) {}
         override fun onDataChannel(c: DataChannel) {}
         override fun onRenegotiationNeeded() {}
+    }
+
+    /** The phone's own encoders, kept from wasting the line ([ScreenQuality]). */
+    private class Limited(private val real: VideoEncoderFactory) : VideoEncoderFactory by real {
+        override fun createEncoder(info: VideoCodecInfo): VideoEncoder? = real.createEncoder(info)?.let(ScreenQuality::limit)
     }
 
     private class Sdp : SdpObserver {

@@ -90,6 +90,8 @@ interface LiveLink : AutoCloseable {
     fun report(id: String, outcome: LiveOutcome, atNs: Long, modifiers: List<String>)
     /** The way to the vendor and back in ms, once known. */
     val rttMs: Int?
+    /** For the log: how the pictures got to the other side. */
+    val facts: String get() = ""
     override fun close()
 }
 
