@@ -38,6 +38,28 @@ object Changes {
     /** Releases ordered newest first. Add a new [Release] entry whenever versionCode bumps. */
     val releases: List<Release> = listOf(
         Release(
+            versionCode = 124,
+            versionName = "2.1.1-beta10",
+            items = listOf(
+                Item(Kind.IMPROVED, Audience.BOTH, "整屏都在动的页面不再卡住",
+                    "在小游戏、活动页这类一直在动的页面上，等待画面停稳不再耗满时间，读屏也不用再排队。",
+                    "Pages that never stand still no longer hold things up",
+                    "On games and event pages that move all over, a wait for the screen to settle ends in time, and reading the screen no longer queues behind another reading."),
+                Item(Kind.IMPROVED, Audience.BOTH, "关掉的应用不再算“用户正在使用”",
+                    "你在主屏打开过又划掉的应用，几秒后 agent 就能重新打开。",
+                    "A closed app is no longer \"with the user\"",
+                    "An app you opened on the main screen and swiped away can be opened by the agent again a few seconds later."),
+                Item(Kind.IMPROVED, Audience.BOTH, "如实说明熄屏时副屏会不会休眠",
+                    "部分 Android 16 及以上的手机会让副屏随主屏一起休眠，之前没有认出来。现在状态和提示会写明。",
+                    "Says whether the background screen sleeps with the phone",
+                    "Some phones on Android 16 or later put it to sleep together with the main screen, which went unnoticed. The status and the notes now say so."),
+                Item(Kind.IMPROVED, Audience.USER, "Skydive 能分清你和环境声",
+                    "周围的声音不再让它一直停在“正在听”。会话里会显示它做了哪些操作。",
+                    "Skydive tells you from the room",
+                    "Sounds around you no longer keep it listening. The session also shows what it has done on the screen."),
+            ),
+        ),
+        Release(
             versionCode = 123,
             versionName = "2.1.1-beta9",
             items = listOf(
