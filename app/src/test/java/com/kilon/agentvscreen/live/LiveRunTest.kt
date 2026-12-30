@@ -155,6 +155,21 @@ class LiveRunTest {
         assertEquals("那电量呢", asked("继续", 3).spec.history.last().text)
     }
 
+    @Test fun theStatusFollowsWhatIsDone() = session {
+        val link = asked("看看存储空间")
+        assertFalse("told, but nothing is done yet", Live.state.value.acting)
+        link.told.steps(listOf(LiveStep("w", null, listOf(LiveCommand.Draw(LiveMark("w", Shape.Words("先看看")))))))
+        until("said") { "先看看" in texts() }
+        assertFalse("words are no deed", Live.state.value.acting)
+        link.told.steps(listOf(LiveStep("t", null, listOf(LiveCommand.Move(Axis.To(9.0), Axis.To(9.0)), LiveCommand.Tap))))
+        assertTrue(Live.state.value.acting)
+        until("reported") { link.reports.any { it.startsWith("t ") } }
+        pass(3)
+        until("over") { !Live.state.value.acting }
+        assertEquals("still at work, between two steps", Live.Phase.WORKING, Live.state.value.phase)
+        Live.end(); assertFalse(Live.state.value.acting)
+    }
+
     @Test fun aConversationSurvivesTheProcess() = session {
         asked("看看存储空间").answer("还剩 154 GB")
         logged { it.singleOrNull()?.lines?.size == 2 }

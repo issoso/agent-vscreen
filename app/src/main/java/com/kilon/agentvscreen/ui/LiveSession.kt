@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -92,6 +93,8 @@ internal fun phaseWord(live: Live.State): Pair<String, Color> = when {
     live.phase == Live.Phase.ASKING -> tr(S.live_asking) to Palette.asking
     live.phase == Live.Phase.CHECKING -> tr(S.live_checking) to Palette.asking
     live.phase == Live.Phase.HELD -> tr(S.look_you_are_in_control) to Palette.takeover
+    // The page says what is done; that someone is heard shows in the line at the bottom.
+    live.phase == Live.Phase.WORKING && live.acting -> tr(S.live_working) to Palette.of(Mode.ACTING)
     live.talk == Live.Talk.USER -> tr(S.live_listening) to Palette.brandB
     live.talk == Live.Talk.MODEL -> tr(S.live_speaking) to Palette.asking
     // What is said from the tap on is kept until the connection stands.
@@ -269,6 +272,11 @@ internal fun Talk(live: Live.State, modifier: Modifier) {
     }
 }
 
+/** "点击 5 次 · 滑动 2 次". */
+internal fun deeds(all: Map<Live.Deed, Int>): String = Live.Deed.entries.mapNotNull { d ->
+    all[d]?.let { n -> tr(when (d) { Live.Deed.TAP -> S.live_did_tap; Live.Deed.SWIPE -> S.live_did_swipe; Live.Deed.TYPE -> S.live_did_type; Live.Deed.KEY -> S.live_did_key; Live.Deed.OPEN -> S.live_did_open }, n) }
+}.joinToString(" · ")
+
 @Composable
 internal fun Bubble(l: Live.Line) {
     val c = MiuixTheme.colorScheme
@@ -284,6 +292,10 @@ internal fun Bubble(l: Live.Line) {
                 modifier = Modifier.clip(RoundedCornerShape(18.dp, 18.dp, 18.dp, 5.dp)).background(c.surfaceContainer).padding(horizontal = 14.dp, vertical = 9.dp))
         }
         Live.Who.NOTE -> Text(l.text, fontSize = 13.sp, lineHeight = 18.sp, color = Palette.stopped, modifier = Modifier.padding(horizontal = 6.dp))
+        Live.Who.DEED -> Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Outlined.TouchApp, null, tint = c.onSurfaceVariantSummary, modifier = Modifier.size(15.dp))
+            Text(deeds(l.deeds), fontSize = 13.sp, lineHeight = 18.sp, color = c.onSurfaceVariantSummary)
+        }
     }
 }
 

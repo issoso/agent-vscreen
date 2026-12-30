@@ -34,6 +34,6 @@ class LiveErrand internal constructor(val call: Call, val session: String, val i
     fun said(): List<Live.Line> {
         val now = Live.state.value
         val all = if (end == null && now.id == id) Live.still(now.lines) else lines
-        return all.drop(all.indexOfLast { it.who == Live.Who.USER } + 1)
+        return all.drop(all.indexOfLast { it.who == Live.Who.USER } + 1).filter { it.who != Live.Who.DEED }
     }
 }

@@ -108,7 +108,7 @@ echo "sdk.dir=/path/to/android-sdk" > local.properties
 
 ## ライセンスと謝辞
 
-MIT。同梱の OCR モデル（`app/src/main/assets/vscreen-ocr/`）は PaddleOCR（Apache-2.0）のものです。オプションのテキストのないアイコン検出モデル（`app/src/main/assets/vscreen-detector/model.onnx` と [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)）は独立した AGPL-3.0 のデータファイルで、ユーザーが同意した場合にのみ有効になります。
+MIT。同梱の OCR モデル（`app/src/main/assets/vscreen-ocr/`）は PaddleOCR（Apache-2.0）のものです。オプションのテキストのないアイコン検出モデル（`app/src/main/assets/vscreen-detector/model.onnx` と [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models)）は独立した AGPL-3.0 のデータファイルで、ユーザーが同意した場合にのみ有効になります。リアルタイム音声の発話検出には [Silero VAD](https://github.com/snakers4/silero-vad)（`app/src/main/assets/vscreen-voice/`、MIT）を使用しています。
 
 リアルタイム操作は [webrtc-sdk](https://github.com/webrtc-sdk/android)（MIT）がパッケージした [WebRTC](https://webrtc.org)（BSD-3-Clause）を使用しています。Skydive のプロトコルはオープンソースのクライアント [joyride-2.0](https://github.com/xy-byt/joyride-2.0)、[Skydive-Android](https://github.com/Whom001x/Skydive-Android)、[skyphone](https://github.com/qybaihe/skyphone)、[skydive-linux-niri-dms](https://github.com/lihaoze123/skydive-linux-niri-dms)、[freefall](https://github.com/colonelpanic8/freefall)、[ripcord](https://github.com/INotSleep/ripcord)（いずれも MIT）を参考にしました。
 

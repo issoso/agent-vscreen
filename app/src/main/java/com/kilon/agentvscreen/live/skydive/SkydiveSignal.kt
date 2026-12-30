@@ -64,7 +64,7 @@ internal object SkydiveSignal {
     internal fun context(history: List<Live.Line>, heard: Boolean = false, remembers: Boolean = false): String {
         val start = if (heard) "$CONTEXT\n$HEARD" else CONTEXT
         if (remembers) return "$start\n$GOES_ON"
-        val said = history.filter { it.text.isNotEmpty() }.mapNotNull { l -> when (l.who) { Live.Who.USER -> "User: "; Live.Who.MODEL -> "You: "; Live.Who.NOTE -> null }?.plus(l.text) }
+        val said = history.filter { it.text.isNotEmpty() }.mapNotNull { l -> when (l.who) { Live.Who.USER -> "User: "; Live.Who.MODEL -> "You: "; Live.Who.NOTE, Live.Who.DEED -> null }?.plus(l.text) }
         return if (said.isEmpty()) start else "$start\n$GOES_ON So far:\n" + said.joinToString("\n").takeLast(HISTORY)
     }
 

@@ -928,6 +928,11 @@ live_confirm	ui	要继续“{0}”吗？	Go ahead with "{0}"?	「{0}」を実行
 live_connecting	ui	正在连接	Connecting	接続中	Conectando	連線中	연결 중	Connexion en cours	Conectando	Подключение	Menghubungkan
 live_connecting_go_ahead	ui	说吧，正在连接	Go ahead, connecting	話してください（接続中）	Habla, conectando	請說，正在連線	말씀하세요(연결 중)	Parlez, connexion…	Pode falar, conectando	Говорите, идёт подключение	Mulai bicara, menghubungkan
 live_deaf	ui	麦克风没有声音，可能正被其他应用占用	No sound from the microphone. Another app may be using it	マイクの音が入りません。他のアプリが使用中かもしれません	No llega sonido del micrófono. Puede que lo use otra aplicación	麥克風沒有聲音，可能正被其他應用程式使用中	마이크에 소리가 입력되지 않습니다. 다른 앱에서 마이크를 사용 중일 수 있습니다.	Le micro ne capte aucun son. Une autre appli l’utilise peut-être	O microfone não capta som. Outro app pode estar usando o microfone	Нет звука с микрофона. Возможно, его использует другое приложение	Tidak ada suara dari mikrofon. Mungkin sedang dipakai aplikasi lain
+live_did_key	ui	按键 {0} 次	Key ×{0}	キー {0}回	Teclas: {0}	按鍵 {0} 次	키 {0}회	Touches : {0}	Teclas: {0}	Клавиши: {0}	Tombol {0}×
+live_did_open	ui	打开应用 {0} 次	App ×{0}	アプリ起動 {0}回	Aplicaciones: {0}	開啟應用程式 {0} 次	앱 실행 {0}회	Applis : {0}	Apps: {0}	Приложения: {0}	Buka aplikasi {0}×
+live_did_swipe	ui	滑动 {0} 次	Swipe ×{0}	スワイプ {0}回	Deslizamientos: {0}	滑動 {0} 次	스와이프 {0}회	Balayages : {0}	Deslizes: {0}	Пролистывания: {0}	Geser {0}×
+live_did_tap	ui	点击 {0} 次	Tap ×{0}	タップ {0}回	Toques: {0}	點擊 {0} 次	탭 {0}회	Appuis : {0}	Toques: {0}	Нажатия: {0}	Ketuk {0}×
+live_did_type	ui	输入 {0} 次	Text ×{0}	入力 {0}回	Textos: {0}	輸入 {0} 次	입력 {0}회	Saisies : {0}	Textos: {0}	Ввод текста: {0}	Ketik {0}×
 live_done	ui	完成	Done	完了	Listo	完成	완료	Terminer	Concluído	Готово	Selesai
 live_effort	ui	思考	Thinking	思考	Razonamiento	思考	사고 수준	Réflexion	Raciocínio	Глубина	Penalaran
 live_effort_high	ui	高	High	高	Alto	高	높음	Élevé	Alto	Высокая	Tinggi

@@ -108,7 +108,7 @@ echo "sdk.dir=/path/to/android-sdk" > local.properties
 
 ## 라이선스 및 감사의 글
 
-MIT 라이선스를 따릅니다. 내장 OCR 모델(`app/src/main/assets/vscreen-ocr/`)은 PaddleOCR(Apache-2.0)에서 가져왔습니다. 선택적으로 사용할 수 있는 텍스트 없는 아이콘 감지 모델(`app/src/main/assets/vscreen-detector/model.onnx` 및 [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models))은 AGPL-3.0 라이선스가 적용되는 별도의 데이터 파일이며 사용자가 동의한 후에만 켜집니다.
+MIT 라이선스를 따릅니다. 내장 OCR 모델(`app/src/main/assets/vscreen-ocr/`)은 PaddleOCR(Apache-2.0)에서 가져왔습니다. 선택적으로 사용할 수 있는 텍스트 없는 아이콘 감지 모델(`app/src/main/assets/vscreen-detector/model.onnx` 및 [agent-vscreen-models](https://github.com/kilolonion/agent-vscreen-models))은 AGPL-3.0 라이선스가 적용되는 별도의 데이터 파일이며 사용자가 동의한 후에만 켜집니다. 실시간 음성의 발화 감지에는 [Silero VAD](https://github.com/snakers4/silero-vad)(`app/src/main/assets/vscreen-voice/`, MIT)를 사용합니다.
 
 실시간 제어에는 [webrtc-sdk](https://github.com/webrtc-sdk/android)(MIT)에서 패키징한 [WebRTC](https://webrtc.org)(BSD-3-Clause)를 사용합니다. Skydive 프로토콜은 오픈 소스 클라이언트 [joyride-2.0](https://github.com/xy-byt/joyride-2.0), [Skydive-Android](https://github.com/Whom001x/Skydive-Android), [skyphone](https://github.com/qybaihe/skyphone), [skydive-linux-niri-dms](https://github.com/lihaoze123/skydive-linux-niri-dms), [freefall](https://github.com/colonelpanic8/freefall), [ripcord](https://github.com/INotSleep/ripcord)(모두 MIT)를 참고해 파악했습니다.
 
