@@ -1,5 +1,6 @@
 package com.kilon.agentvscreen.ui
 
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.material.icons.filled.MoreHoriz
@@ -624,11 +625,10 @@ class FullscreenActivity : PageActivity() {
                         onKey = { k -> if (k == "enter") Teach.commitTyping(); vscreenUserInput(session) { Teach.key(k); VScreenShell.key(it, k) } },
                     ).also { view = it } }, Modifier.size(1.dp).alpha(0f))
                 }
-                if (!wide && !hideControls) Row(Modifier.eatTouches().glassSheet(CircleShape).padding(6.dp), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) { Keys(keys(), named = true) }
+                if (!wide && !hideControls) KeyRow(keys())
             }
             if (wide && !hideControls) Column(Modifier.align(Alignment.CenterEnd).windowInsetsPadding(Edge.clear).padding(end = 12.dp).eatTouches().glassSheet(CircleShape).padding(6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) { Keys(keys(), named = false) }
+                verticalArrangement = Arrangement.spacedBy(8.dp)) { keys().forEach { Round(it) } }
 
             if (menu) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { menu = false } })
             AnimatedVisibility(menu, Modifier.align(Alignment.TopEnd).clearOfTop().padding(top = BAR, end = Edge.corner), enter = fadeIn(), exit = fadeOut()) { More(more, Modifier) { menu = false } }
@@ -646,14 +646,22 @@ class FullscreenActivity : PageActivity() {
         }
     }
 
+    /** Names where there is room; in a language that needs more, the main one keeps its name. */
     @Composable
-    private fun Keys(keys: List<Key>, named: Boolean) {
-        val cs = MiuixTheme.colorScheme
-        keys.forEach { k ->
-            if (named && k.named) Pill(k.label, k.icon, k.bg ?: cs.secondaryContainer, k.fg ?: cs.primary, k.onClick)
-            else Circle(k.icon, k.label, k.bg ?: cs.secondaryContainer, k.fg ?: cs.onSurface, onClick = k.onClick)
+    private fun KeyRow(keys: List<Key>) = BoxWithConstraints(contentAlignment = Alignment.Center) {
+        val measure = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val all = maxWidth >= with(density) { keys.map { if (it.named) measure.measure(it.label, PILL).size.width.toDp() + PILL_AROUND else KEY }.fold(12.dp + GAP * (keys.size - 1)) { a, b -> a + b } }
+        val main = keys.firstOrNull { it.named && it.bg != null }
+        Row(Modifier.eatTouches().glassSheet(CircleShape).padding(6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(GAP)) {
+            keys.forEach { k -> if (k.named && (all || k === main)) Pill(k.label, k.icon, k.back(), k.fg ?: MiuixTheme.colorScheme.primary, if (all) Modifier else Modifier.weight(1f, fill = false), k.onClick) else Round(k) }
         }
     }
+
+    @Composable
+    private fun Round(k: Key) = Circle(k.icon, k.label, k.back(), k.fg ?: MiuixTheme.colorScheme.onSurface, onClick = k.onClick)
+    @Composable
+    private fun Key.back() = bg ?: MiuixTheme.colorScheme.secondaryContainer
 
     /** The page's app goes to the phone's own screen; this page closes behind it. */
     private fun toMain() {
@@ -673,6 +681,10 @@ class FullscreenActivity : PageActivity() {
 /** The height of the bars above and below the picture, and of a button in them. */
 private val BAR = 60.dp
 private val KEY = 44.dp
+private val GAP = 8.dp
+private val PILL = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+/** Of a pill, all but its words. */
+private val PILL_AROUND = 58.dp
 
 /** Something the page's bars offer. [named]: its label is shown where there is room. */
 private class Key(val icon: ImageVector, val label: String, val bg: Color? = null, val fg: Color? = null, val named: Boolean = false, val onClick: () -> Unit)
@@ -690,12 +702,12 @@ private fun Circle(icon: ImageVector, desc: String, bg: Color, tint: Color = Col
 }
 
 @Composable
-private fun Pill(label: String, icon: ImageVector, bg: Color, fg: Color, onClick: () -> Unit) {
-    Row(Modifier.height(KEY).clip(CircleShape).background(bg).clickable(onClick = onClick).padding(horizontal = 16.dp),
+private fun Pill(label: String, icon: ImageVector, bg: Color, fg: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(modifier.height(KEY).clip(CircleShape).background(bg).clickable(onClick = onClick).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        Text(label, color = fg, style = PILL, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 

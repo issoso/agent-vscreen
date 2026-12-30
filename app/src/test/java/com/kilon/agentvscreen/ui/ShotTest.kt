@@ -485,6 +485,16 @@ class WithUserShotTest {
                 bars(f, turned); shoot(f, "keys-$name")
                 if (name.startsWith("held")) { more(f); shoot(f, "keys-$name-more") }
             }
+            // The languages with the longest names, on a narrow phone.
+            val i18n = com.kilon.agentvscreen.I18n; val was = i18n.choice
+            org.robolectric.RuntimeEnvironment.setQualifiers("w361dp-h800dp-port-notnight-xhdpi")
+            for (lang in listOf("ES", "FR", "RU", "EN")) for ((name, st) in listOf("idle" to free, "stopped" to free.copy(userStopped = true), "held" to free.copy(takeoverSessionId = "default"))) {
+                i18n.choice = com.kilon.agentvscreen.I18n.Lang.valueOf(lang)
+                bg.updateStateForTest { st }
+                val f = Robolectric.buildActivity(FullscreenActivity::class.java).setup().visible().get()
+                bars(f); shoot(f, "keys-${lang.lowercase()}-$name")
+            }
+            i18n.choice = was
         } finally { bg.updateStateForTest { old } }
     }
     private fun more(a: android.app.Activity) {
