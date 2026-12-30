@@ -2,6 +2,21 @@
 
 Full release history follows newest first. See also [GitHub Releases](https://github.com/kilolonion/agent-vscreen/releases) and [中文版本记录](CHANGELOG.zh-CN.md).
 
+## 2.1.1-beta11 (versionCode 125)
+
+Fixes the screen service not starting on some phones. Skydive sees a new page sooner, and its session page and the full screen page are tidied. The signature is unchanged; it installs over 2.1.0 or any earlier beta.
+
+- **The screen service starts on phones that are slow to start a process** (#162; thank you [czxinchen](https://github.com/czxinchen) for the detailed report). When Shizuku cannot start the service, a shell process does it instead, but that was given only 4 s. On some phones starting one process takes several seconds, so it failed every time. What counts now is the service connecting, with up to 20 s for this step. Whether this solves it on the reporter's phone is still to be confirmed.
+- **No more 10 s wait when Shizuku's service crashes as it starts.** This is a known problem of Shizuku 13.6.0 on some MediaTek and OPPO-family phones ([Shizuku #1198](https://github.com/RikkaApps/Shizuku/issues/1198)). Once its process is seen to have ended, the shell process takes over at once.
+- When the start fails, the diagnostics say how far it got and how long each step took, instead of only "no answer in 4000ms".
+- **Skydive sees a new page sooner.** While the screen stood still, the encoder kept improving the picture until the line was full. The first picture of the next page was then so large that it had to queue. It now stops once the picture is clear. Measured on the phone itself (Qualcomm), a new page arrives in about 75 ms instead of 470, and on a slow line (1 Mbit/s) in 200 to 260 ms instead of 750 to 980. The model's own thinking time is unchanged.
+- **Skydive is no longer pressed to act on half a sentence.** It often starts while you speak anyway, and pressed it could take half a request for the whole. Correcting it at any time still works.
+- **What you said is shown more clearly.** Skydive gives no transcript; the text it returns is its own summary of what you said. It now stands in one bubble with the shape of your voice.
+- **Session page with a landscape app**: the conversation uses the space under the picture instead of leaving it empty.
+- **New microphone settings** on the Skydive page: use the channel the phone keeps for speech recognition, or switch off the filter for background sound.
+- **The full screen page is tidied.** After you take over, only Back, the keyboard and "Hand back to agent" are at the bottom; delete and enter are on your own keyboard. Recording a lesson, turning the page and closing the screen are under "More" at the top right. The buttons at the top are larger and keep clear of the camera, a dynamic island and the rounded corners. When the page is turned, the buttons move to the side and the picture is larger. The question, lesson and confirmation pages keep clear of the camera in landscape too.
+- The session diagnostics also show the delay of the line, how long pictures queued and how loud you were, to tell where the time goes.
+
 ## 2.1.1-beta10 (versionCode 124)
 
 Fixes waits that ran out and slow reads on pages that never stand still, and apps that stayed "with the user" after they were closed. Recognises phones on which the background screen sleeps with the main one. Skydive tells you from the sounds around you. The signature is unchanged: install over 2.1.0 or an earlier beta.

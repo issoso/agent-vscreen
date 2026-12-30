@@ -38,6 +38,28 @@ object Changes {
     /** Releases ordered newest first. Add a new [Release] entry whenever versionCode bumps. */
     val releases: List<Release> = listOf(
         Release(
+            versionCode = 125,
+            versionName = "2.1.1-beta11",
+            items = listOf(
+                Item(Kind.IMPROVED, Audience.BOTH, "副屏服务在更多手机上能起来",
+                    "有的手机启动进程较慢，或 Shizuku 的服务一启动就崩溃，副屏因此打不开。现在会等到服务真正连上，并更早改用备用方式。",
+                    "The screen service starts on more phones",
+                    "On some phones a process is slow to start, or Shizuku's service crashes as it starts, and the background screen did not open. The app now waits until the service connects, and turns to the other way sooner."),
+                Item(Kind.IMPROVED, Audience.USER, "Skydive 更快看到新页面",
+                    "换页后的画面不用再排队发送。横屏应用的会话页也不再留出大片空白。",
+                    "Skydive sees a new page sooner",
+                    "The picture of a new page no longer has to queue. The session page of a landscape app no longer leaves a large gap."),
+                Item(Kind.IMPROVED, Audience.USER, "全屏页更清爽",
+                    "接管后底部只留常用的三个按钮，其余收进右上角的“更多”。顶部按钮避开了挖孔和屏幕圆角。",
+                    "A tidier full screen page",
+                    "After you take over, only the three buttons you use most are at the bottom; the rest is under More at the top right. The buttons at the top keep clear of the camera and the rounded corners."),
+                Item(Kind.NEW, Audience.USER, "Skydive 收音设置",
+                    "听不准时，可以换一种麦克风通道，或关闭环境声过滤。",
+                    "Microphone settings for Skydive",
+                    "If it mishears you, try the other microphone channel or switch off the filter for background sound."),
+            ),
+        ),
+        Release(
             versionCode = 124,
             versionName = "2.1.1-beta10",
             items = listOf(
