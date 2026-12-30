@@ -28,8 +28,15 @@ internal fun Throwable.techMessage(): String = (this as? ServiceFault)?.techMess
 internal object VScreenRemoteDisplay {
     private const val TAG = "VScreenRemoteDisplay"
     private const val BIND_TIMEOUT_S = 10L
-    private const val BIND_BUDGET_MS = 24_000L
-    internal const val LAUNCH_MS = 4_000L
+    /** Both ways one after the other. */
+    private const val BIND_BUDGET_MS = 32_000L
+    /**
+     * #162: a shell process that starts a second one, each a virtual machine of its own. A quarter of a second on most
+     * phones; on an OPPO with Android 12 one alone was seen to take 7 s (scrcpy #6354).
+     */
+    internal const val LAUNCH_MS = 20_000L
+    private const val STARTED_MS = 700L
+    private const val LOOK_MS = 500L
     /** 1.4.2: the longest one call to the screen service may take (a normal one is well under 100 ms). */
     internal const val CALL_TIMEOUT_MS = 10_000L
 
@@ -102,6 +109,7 @@ internal object VScreenRemoteDisplay {
         server = Shizuku::getBinder,
         authorized = { Privileged.via == Privileged.Via.SHIZUKU && ShizukuManager.shellAuthorized(it) },
         launchShell = Privileged::launchShell,
+        primaryGone = ShizukuManager::displayProcessGone,
         preferShell = ShizukuManager::preferShell,
         rememberShell = ShizukuManager::rememberShell,
         destroy = ::destroy,
@@ -129,7 +137,11 @@ internal object VScreenRemoteDisplay {
         private val authorized: (IBinder) -> Boolean = { false },
         private val preferShell: () -> Boolean = { false },
         private val rememberShell: (Boolean) -> Unit = {},
-        private val launchShell: (String) -> Unit = {},
+        /** Starts the shell process for a request and returns at once: what counts is the binder it sends. Tells when it ended with an error; the answer says how far it got. */
+        private val launchShell: (String, (Throwable) -> Unit) -> () -> String = { _, _ -> { "" } },
+        /** For one registration: whether its process was there and is no more. */
+        private val primaryGone: () -> () -> Boolean = { { false } },
+        private val shellMs: Long = LAUNCH_MS,
         private val remove: (ServiceConnection) -> Unit = {},
         private val detach: (ServiceConnection) -> Unit = {},
         private val destroy: (IBinder) -> Unit = {},
@@ -155,6 +167,9 @@ internal object VScreenRemoteDisplay {
             @Volatile var candidate: IBinder? = null
             @Volatile var delivered = false
             @Volatile var nullBinding = false
+            /** The launcher ended without starting anything. */
+            @Volatile var refused: Throwable? = null
+            @Volatile var progress: () -> String = { "" }
             var published = false // guarded by lock
             fun allowed(ms: Long = 2_000L) = origin != null && origin.isBinderAlive &&
                 timed("shell authorization", controlMs = ms) { authorized(origin) }
@@ -166,6 +181,25 @@ internal object VScreenRemoteDisplay {
                 nullBinding = b == null
                 arrived.countDown()
                 true
+            }
+
+            /** A binder that has arrived counts, whatever became of the launcher. */
+            fun refuse(t: Throwable) = synchronized(lock) { if (gen == bindGen && arrived.count > 0L) { refused = t; arrived.countDown() } }
+
+            /** #162: a UserService that crashes while it starts never calls back. Seen to have ended, it is not waited for. */
+            fun await(ms: Long): Boolean {
+                if (shell || !runCatching { allowed() }.getOrDefault(false)) return arrived.await(ms, TimeUnit.MILLISECONDS)
+                val wait = Clock.Wait(ms)
+                if (arrived.await(wait.remainingMs(STARTED_MS), TimeUnit.MILLISECONDS)) return true
+                val gone = primaryGone()
+                while (wait.remainingMs() > 0L) {
+                    if (runCatching { timed("look for UserService", controlMs = wait.remainingMs(2_000L)) { gone() } }.getOrDefault(false)) {
+                        AppLogger.warning(TAG, "UserService process ended without connecting, after ${ms - wait.remainingMs()}ms")
+                        return arrived.await(0, TimeUnit.MILLISECONDS)
+                    }
+                    if (arrived.await(wait.remainingMs(LOOK_MS), TimeUnit.MILLISECONDS)) return true
+                }
+                return false
             }
 
             override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -267,8 +301,8 @@ internal object VScreenRemoteDisplay {
                                 throw SecurityException("Shizuku shell unavailable")
                             if (current.shell) {
                                 if (result.isDone) return result.get()
-                                timed("shell launcher", controlMs = budget.remainingMs(LAUNCH_MS)) {
-                                    if (!result.isDone) launchShell(checkNotNull(current.request))
+                                timed("shell launcher", controlMs = budget.remainingMs(CALL_TIMEOUT_MS)) {
+                                    if (!result.isDone) current.progress = launchShell(checkNotNull(current.request), current::refuse)
                                 }
                             } else synchronized(registration) {
                                 if (result.isDone) return result.get()
@@ -279,11 +313,13 @@ internal object VScreenRemoteDisplay {
                         } finally { bindMs = now() - queued }
                         val bound = now()
                         val arrived = try {
-                            current.arrived.await(budget.remainingMs(timeoutMs), TimeUnit.MILLISECONDS)
+                            current.await(budget.remainingMs(if (current.shell) shellMs else timeoutMs))
                         } finally { awaitMs = now() - bound }
                         if (result.isDone) return result.get()
+                        current.refused?.let { throw it }
                         if (!arrived) {
-                            if (current.shell) throw fault(S.vscreen_remote_display_bind_failed, "shell delivery timeout")
+                            if (current.shell) throw ServiceFault(tr(S.vscreen_remote_display_bind_failed, "shell delivery timeout"), "no binder from the shell process: " +
+                                runCatching { timed("shell progress", controlMs = 2_000L) { current.progress() } }.getOrDefault("?"))
                             startupFailed = true
                             throw fault(S.vscreen_remote_display_timed_out_waiting_for_shizuku)
                         }

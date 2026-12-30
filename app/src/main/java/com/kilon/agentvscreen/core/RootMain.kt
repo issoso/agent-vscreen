@@ -98,7 +98,11 @@ class RootMain {
                 Thread({
                     runCatching {
                         val reply = deliver(pkg, user, service, id, shell?.appUid)
-                        if (shell != null) shell.accept(reply, ::stopWorker)
+                        if (shell != null) {
+                            shell.accept(reply, ::stopWorker)
+                            // From here on it may live for days: nothing more is written to the file.
+                            System.setErr(java.io.PrintStream(object : java.io.OutputStream() { override fun write(b: Int) {} }))
+                        }
                         log("binder to $pkg: " + if (shell == null) "sent" else "accepted")
                     }.onFailure { log("binder to $pkg: ${it.javaClass.simpleName}: ${it.message}") }
                 }, "vscreen-root-send").apply { isDaemon = true }.start()
@@ -279,7 +283,7 @@ class RootMain {
 /** Only this short-lived parent belongs to Shizuku's RemoteProcessHolder. The worker owns its streams and Gate. */
 internal class ShellLauncher(val appUid: Int, private val apk: String) {
     val user = appUid / 100_000
-    private val base = "${RootMain.DIR}/${BuildConfig.APPLICATION_ID}-shizuku-u$user"
+    private val base = base(user)
     private val pid = File("$base.pid")
     val req = File("$base.req")
     private val name = "${BuildConfig.APPLICATION_ID}:vscreen_shell_u$user"
@@ -288,6 +292,10 @@ internal class ShellLauncher(val appUid: Int, private val apk: String) {
         const val STOP = "stop"
         val version = BuildConfig.VERSION_CODE * 100 + VScreenDisplayService.PROTOCOL
 
+        /** What the worker says until the app has accepted it. */
+        fun log(appUid: Int) = File("${base(appUid / 100_000)}.log")
+        private fun base(user: Int) = "${RootMain.DIR}/${BuildConfig.APPLICATION_ID}-shizuku-u$user"
+
         fun isSameUserShell(uid: Int, appUid: Int = Process.myUid()): Boolean =
             appUid >= 0 && uid % 100_000 == 2000 && uid / 100_000 == appUid / 100_000
 
@@ -295,6 +303,7 @@ internal class ShellLauncher(val appUid: Int, private val apk: String) {
             runCatching {
                 val launcher = ShellLauncher(args[0].toInt(), checkNotNull(System.getenv("CLASSPATH")))
                 check(isSameUserShell(Process.myUid(), launcher.appUid))
+                println("in main")
                 launcher.launch(args[1])
             }.onFailure { System.err.println("shell launcher: $it"); exitProcess(1) }
             exitProcess(0)
@@ -363,18 +372,22 @@ internal class ShellLauncher(val appUid: Int, private val apk: String) {
             if (isWorker(proc)) {
                 // Ask the verified worker to release its resources itself. Never signal a possibly recycled PID.
                 publish(req, "$old $request")
-                if (request != STOP) return
-                val until = android.os.SystemClock.elapsedRealtime() + 2_000
+                if (request != STOP) return println("asked the worker that is there")
+                // It gives itself 5 s to clean up.
+                val until = android.os.SystemClock.elapsedRealtime() + 6_000
                 while (proc.exists() && android.os.SystemClock.elapsedRealtime() < until) Thread.sleep(40)
                 check(!isWorker(proc)) { "old shell worker did not exit" }
             }
         }
         if (id == STOP) return
         val devNull = File("/dev/null")
+        val log = log(appUid)
+        runCatching { read(log) }.onFailure { log.delete() } // refuse links, foreign owners and non-regular files
         ProcessBuilder("/system/bin/app_process", "/system/bin", "--nice-name=$name", RootMain::class.java.name,
             BuildConfig.APPLICATION_ID, BuildConfig.VERSION_CODE.toString(), apk, user.toString(), id, appUid.toString())
             .apply { environment()["CLASSPATH"] = apk }
-            .redirectInput(devNull).redirectOutput(devNull).redirectError(devNull).start()
+            .redirectInput(devNull).redirectOutput(devNull).redirectError(log).start()
+        println("worker started")
     }
 
     @Volatile private var server: IBinder? = null

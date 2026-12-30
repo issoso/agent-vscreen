@@ -5,7 +5,7 @@ name: Device tests (emulator)
 #    the user's main screen stays untouched, the app never crashes (tools/android-smoke/agent_e2e.py), on
 #    Android 11 (no own display group: screen sleeps with the phone) and Android 14 (own display group).
 #  - shizuku: granting Shizuku on a fresh install and after the 1.3 -> 1.4 -> candidate upgrade path survives a
-#    relaunch (tools/android-smoke/shizuku.py).
+#    relaunch, and the screen service coming up when Shizuku cannot start it (tools/android-smoke/shizuku.py).
 #  - root-e2e (1.4.2-beta3): the same agent run through the root way in with no Shizuku installed, using a stand-in
 #    root manager (tools/android-smoke/avsu.c, a Magisk-like su daemon). "shell": the service runs as uid 2000 via
 #    `su 2000`; "uid0": the root manager cannot switch uids, so it runs as root. Then: the service outlives the app,
@@ -194,7 +194,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        path: [fresh, upgrade]
+        path: [fresh, upgrade, broken]
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5

@@ -98,9 +98,9 @@ object Privileged {
         com.kilon.agentvscreen.host.quiet("privilege-status") { com.kilon.agentvscreen.core.BackgroundOperation.refreshStatus() }
     }
 
-    internal fun launchShell(request: String) {
+    internal fun launchShell(request: String, refused: (Throwable) -> Unit): () -> String {
         check(via == Via.SHIZUKU && ShizukuManager.isReady())
-        ShizukuManager.launchShell(request)
+        return ShizukuManager.launchShell(request, refused)
     }
 
     fun runProcess(argv: Array<String>, env: Array<String>? = null, cwd: String? = null, timeoutMs: Long = 5_000L): ShizukuManager.ProcessResult =

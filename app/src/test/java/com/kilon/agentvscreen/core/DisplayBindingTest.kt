@@ -111,7 +111,7 @@ class DisplayBindingTest {
             bind = { conn, _ -> binds.incrementAndGet(); callbacks.add(conn) },
             ping = { _, shell -> check(shell); pings.incrementAndGet() }, lost = {}, timeoutMs = 500,
             server = { server }, authorized = { it === server }, remove = { removed.incrementAndGet() },
-            launchShell = { launches.add(it) },
+            launchShell = { it, _ -> launches.add(it); { "" } },
         )
         val ready = CountDownLatch(3)
         val calls = listOf("gate", "verify", "list").map { source -> workers.submit<IBinder> {
@@ -143,7 +143,7 @@ class DisplayBindingTest {
         }
         val binding = Binding(
             bind = { _, _ -> error("unexpected UserService") }, ping = { _, _ -> }, lost = { losses.incrementAndGet() },
-            server = { server }, authorized = { granted }, preferShell = { true }, launchShell = { launches.add(it) },
+            server = { server }, authorized = { granted }, preferShell = { true }, launchShell = { it, _ -> launches.add(it); { "" } },
         )
         fun start() = workers.submit<Result<IBinder>> { binding.service("gate") }
         fun request() = checkNotNull(launches.poll(3, SECONDS))
@@ -188,7 +188,7 @@ class DisplayBindingTest {
         val binding = Binding(
             bind = { conn, _ -> binds.incrementAndGet(); conn.onServiceConnected(null, b) },
             ping = { _, shell -> check(!shell) }, lost = {}, server = { Binder() }, authorized = { true },
-            preferShell = { preferred }, rememberShell = { preferred = it }, launchShell = { error("REQ failed") },
+            preferShell = { preferred }, rememberShell = { preferred = it }, launchShell = { _, _ -> error("REQ failed") },
         )
         assertSame(b, binding.service("gate").getOrThrow())
         assertFalse(preferred)
@@ -208,7 +208,7 @@ class DisplayBindingTest {
             bind = { _, _ -> error("unexpected UserService") },
             ping = { _, _ -> if (pings.incrementAndGet() == 2) error("PING failed") },
             server = { server }, authorized = { true }, preferShell = { true },
-            launchShell = { check(binding.acceptShell(2000, it, shell) === server) },
+            launchShell = { it, _ -> check(binding.acceptShell(2000, it, shell) === server); { "" } },
             destroy = { destroying.countDown(); finish.await(5, SECONDS) },
             lost = { losses.incrementAndGet() },
         )
@@ -234,7 +234,7 @@ class DisplayBindingTest {
             ping = { _, shell -> pings.incrementAndGet(); if (shell) error("PING failed") },
             server = { server }, authorized = { it === server },
             preferShell = { preferred }, rememberShell = { preferred = it },
-            launchShell = { check(binding.acceptShell(2000, it, Binder()) === server) },
+            launchShell = { it, _ -> check(binding.acceptShell(2000, it, Binder()) === server); { "" } },
             lost = { losses.incrementAndGet() },
         )
         assertSame(sdk, binding.service("gate").getOrThrow())
@@ -253,7 +253,7 @@ class DisplayBindingTest {
                 bind = { _, _ -> if (eligible) error("bad SDK configuration") },
                 ping = { _, _ -> }, lost = {}, timeoutMs = 10,
                 server = { server }, authorized = { eligible },
-                remove = { removals.incrementAndGet() }, launchShell = { launches.incrementAndGet() },
+                remove = { removals.incrementAndGet() }, launchShell = { _, _ -> launches.incrementAndGet(); { "" } },
             )
             assertTrue(binding.service("gate").isFailure)
             binding.shutdown()
@@ -266,11 +266,49 @@ class DisplayBindingTest {
         val server = Binder()
         val binding = Binding(
             bind = { _, _ -> }, ping = { _, _ -> }, lost = {}, timeoutMs = 10,
-            server = { server }, authorized = { true }, launchShell = { error("launcher refused") },
+            server = { server }, authorized = { true }, launchShell = { _, refused -> refused(IllegalStateException("launcher refused")); { "" } },
         )
         val failure = binding.service("gate").exceptionOrNull()!!
         assertSame(failure, binding.error)
         assertTrue(failure.techMessage().contains("Timed out waiting for Shizuku"))
         assertTrue(failure.techMessage().contains("launcher refused"))
+    }
+
+    /** #162: two virtual machines one after the other took longer than the launcher was given. */
+    @Test fun aSlowLauncherIsWaitedForAndItsEndDoesNotMatter() {
+        val server = Binder(); val b = Binder()
+        lateinit var binding: Binding
+        binding = Binding(
+            bind = { _, _ -> }, ping = { _, _ -> }, lost = {}, timeoutMs = 10, server = { server }, authorized = { true },
+            launchShell = { id, refused ->
+                workers.submit { Thread.sleep(300); check(binding.acceptShell(2000, id, b) === server); refused(IllegalStateException("too late to matter")) }
+                val said = { "asked" }; said
+            },
+        )
+        assertSame(b, binding.service("gate").getOrThrow())
+        assertNull(binding.error)
+    }
+
+    @Test fun aLauncherThatSendsNothingSaysHowFarItGot() {
+        val binding = Binding(
+            bind = { _, _ -> }, ping = { _, _ -> }, lost = {}, timeoutMs = 10, shellMs = 50, server = { Binder() }, authorized = { true },
+            launchShell = { _, _ -> { "+6800ms in main; worker: nothing" } },
+        )
+        val text = binding.service("gate").exceptionOrNull()!!.techMessage()
+        assertTrue(text, "no binder from the shell process: +6800ms in main; worker: nothing" in text)
+    }
+
+    /** Shizuku's own starter crashes on some MediaTek and OPPO phones and tells nobody. */
+    @Test fun aUserServiceThatEndedIsNotWaitedFor() {
+        val server = Binder(); val b = Binder()
+        val looks = AtomicInteger()
+        lateinit var binding: Binding
+        binding = Binding(
+            bind = { _, _ -> }, ping = { _, _ -> }, lost = {}, timeoutMs = 60_000, server = { server }, authorized = { true },
+            primaryGone = { { looks.incrementAndGet() == 2 } },
+            launchShell = { id, _ -> check(binding.acceptShell(2000, id, b) === server); { "" } },
+        )
+        assertSame(b, workers.submit<IBinder> { binding.service("gate").getOrThrow() }.get(5, SECONDS))
+        assertEquals(2, looks.get())
     }
 }

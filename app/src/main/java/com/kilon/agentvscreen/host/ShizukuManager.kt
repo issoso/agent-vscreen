@@ -116,7 +116,8 @@ object ShizukuManager {
             .onFailure { AppLogger.warning(TAG, "remove UserService: ${it.techMessage()}") }
     }
 
-    internal fun launchShell(request: String) = checkNotNull(backend).launchShell(request)
+    internal fun launchShell(request: String, refused: (Throwable) -> Unit) = checkNotNull(backend).launchShell(request, refused)
+    internal fun displayProcessGone() = checkNotNull(backend).ended("${BuildConfig.APPLICATION_ID}:vscreen")
     internal fun preferShell() = ShellLauncher.isSameUserShell(2000) && backend?.preferShell() == true
     internal fun rememberShell(success: Boolean) { backend?.rememberShell(success) }
 
@@ -147,7 +148,7 @@ object ShizukuManager {
                 }
                 if (!b.retirementPending || Shizuku.getBinder() !== server) return@Thread
                 VScreenRemoteDisplay.timed("shell STOP", controlMs = VScreenRemoteDisplay.LAUNCH_MS) {
-                    b.launchShell(ShellLauncher.STOP)
+                    b.stopShell()
                 }
                 if (b.retirementPending && b.retirementWanted) b.retired()
             } catch (t: Throwable) {

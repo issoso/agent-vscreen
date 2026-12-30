@@ -269,18 +269,66 @@ class ShizukuBackend(private val appContext: Context) {
     }
 
     /** Bootstrap cannot use EXEC: that would need the very display service being started. Inherit the server's env. */
-    internal fun launchShell(request: String) {
-        val budget = Clock.Wait(VScreenRemoteDisplay.LAUNCH_MS)
-        val argv = arrayOf("/system/bin/env", "CLASSPATH=${appContext.applicationInfo.sourceDir}",
-            "/system/bin/app_process", "/system/bin", ShellLauncher::class.java.name,
-            android.os.Process.myUid().toString(), request)
+    private fun launcher(request: String) = directProcess(arrayOf("/system/bin/env", "CLASSPATH=${appContext.applicationInfo.sourceDir}",
+        "/system/bin/app_process", "/system/bin", ShellLauncher::class.java.name, android.os.Process.myUid().toString(), request), null, null)
+
+    /**
+     * #162: returns as soon as the launcher is on its way. How long it takes says nothing (some phones need seconds for
+     * each virtual machine), so only its failure is told, to [refused]. The answer says how far it and the worker got.
+     */
+    internal fun launchShell(request: String, refused: (Throwable) -> Unit): () -> String {
         // The app can die between provider delivery and PING. STOP also confirms a missing worker.
-        if (request != ShellLauncher.STOP) {
-            check(!retirementWanted)
-            if (!shellResident || retirementPending) shellPrefs.edit().putBoolean("resident", true).remove("retire").commit()
+        check(!retirementWanted)
+        if (!shellResident || retirementPending) shellPrefs.edit().putBoolean("resident", true).remove("retire").commit()
+        val t0 = android.os.SystemClock.elapsedRealtime()
+        val said = StringBuffer()
+        fun say(what: String) { if (said.length < 600) said.append("+${android.os.SystemClock.elapsedRealtime() - t0}ms ").append(what.take(320)).append("; ") }
+        val proc = launcher(request)
+        say("asked")
+        val readers = listOf(proc.inputStream, proc.errorStream).map { stream ->
+            Thread({ runCatching { stream?.bufferedReader()?.useLines { lines -> lines.forEach(::say) } } }, "shizuku-launcher-out").apply { isDaemon = true; start() }
         }
-        val result = collect(directProcess(argv, null, null), budget)
+        Thread({
+            val wait = Clock.Wait(VScreenRemoteDisplay.LAUNCH_MS)
+            val code = ended(proc, wait)
+            if (code == null) { say("still running"); quiet("ShizukuBackend:launcher") { proc.destroy() } }
+            else {
+                readers.forEach { it.join(300) }
+                say("ended $code")
+                if (code != 0) refused(IllegalStateException("shell launcher exit=$code $said"))
+            }
+        }, "shizuku-launcher").apply { isDaemon = true }.start()
+        return { said.toString() + "worker: " + workerSaid() }
+    }
+
+    internal fun stopShell() {
+        val result = collect(launcher(ShellLauncher.STOP), Clock.Wait(VScreenRemoteDisplay.LAUNCH_MS))
         check(result.exitCode == 0) { "shell launcher exit=${result.exitCode} ${result.stderr.takeLast(320)}" }
+    }
+
+    /** What the worker wrote since it was started last: nothing once it was accepted. */
+    private fun workerSaid(): String = collect(directProcess(arrayOf("/system/bin/tail", "-c", "400", ShellLauncher.log(android.os.Process.myUid()).path), null, null), Clock.Wait(1_500L))
+        .stdout.trim().replace('\n', ' ').ifEmpty { "nothing" }
+
+    /** The exit code, or null when it is still running after [wait]. A remote process has its own exception for "not yet". */
+    private fun ended(proc: Process, wait: Clock.Wait): Int? {
+        while (true) {
+            try { return proc.exitValue() } catch (e: RuntimeException) { if (e !is IllegalThreadStateException && e !is IllegalArgumentException) throw e }
+            val left = wait.remainingMs(100)
+            if (left == 0L) return null
+            Thread.sleep(left)
+        }
+    }
+
+    /** Whether the process [name] was seen, and then no more. */
+    internal fun ended(name: String): () -> Boolean {
+        var seen = false
+        return {
+            val r = runProcess(arrayOf("pidof", name), null, null, 1_500L)
+            val there = r.exitCode == 0 && r.stdout.isNotBlank()
+            // Anything but "none found" (1, silent) says nothing.
+            if (there) { seen = true; false } else seen && r.exitCode == 1 && r.stderr.isBlank()
+        }
     }
 
     private val shellPrefs by lazy { appContext.getSharedPreferences("display_launch", Context.MODE_PRIVATE) }
