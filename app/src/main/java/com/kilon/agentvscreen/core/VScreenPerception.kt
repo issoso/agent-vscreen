@@ -79,6 +79,10 @@ object VScreenPerception {
         @Volatile var actedAt = 0L
         val lock = Object()
         var thread: Thread? = null
+
+        /** The track for this grid. A new one starts after the launch that began this watcher: that is known to it too. */
+        fun track(rows: Int): MotionTrack = motion?.takeIf { it.rows == rows }
+            ?: MotionTrack(VScreenActivity.COLS, rows).also { motion = it; if (actedAt > 0L) it.action(actedAt) }
     }
 
     private val watchers = HashMap<Int, Watcher>()
@@ -361,9 +365,10 @@ object VScreenPerception {
     /** Opening a page on a reused display must not inherit the previous page's motion mask. */
     fun noteLaunch(displayId: Int, app: String) {
         val w = watcher(displayId) ?: return
-        w.motion?.apply { clear(); action(SystemClock.elapsedRealtime()) }
-        w.actedAt = SystemClock.elapsedRealtime()
-        w.pace.open(SystemClock.elapsedRealtime(), app)
+        val now = SystemClock.elapsedRealtime()
+        w.actedAt = now
+        w.motion?.apply { clear(); action(now) }
+        w.pace.open(now, app)
     }
 
     /** What the command now starting on [displayId] says about how closely to look; it holds until the next one. */
@@ -488,7 +493,7 @@ object VScreenPerception {
                 runCatching {
                     val tiny = small(fv.first, 160)
                     val rows = VScreenActivity.rowsFor(tiny.width, tiny.height)
-                    val mt = w.motion?.takeIf { it.rows == rows } ?: MotionTrack(VScreenActivity.COLS, rows).also { w.motion = it }
+                    val mt = w.track(rows)
                     VScreenActivity.cells(w.prevTiny, tiny, VScreenActivity.COLS, rows)?.let {
                         mt.feed(now, it)
                         clear = VScreenActivity.share(it) >= VScreenActivity.CLEAR_CHANGE_SHARE &&

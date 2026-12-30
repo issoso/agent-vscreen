@@ -37,7 +37,7 @@ class SettleOnMovingPageTest {
     @After fun tearDown() { VScreenShell.taskSource = source }
 
     /** A screen whose frames are drawn here, with the perception's track of them and no reader. */
-    private class Page(val d: VScreenDisplay) {
+    private class Page(val d: VScreenDisplay, opened: String? = null) {
         private val record = VScreenDisplay::class.java.getDeclaredField("latestRecord").apply { isAccessible = true }
         private val versions = VScreenDisplay::class.java.getDeclaredField("_frameVersion").apply { isAccessible = true }.get(d) as kotlinx.coroutines.flow.MutableStateFlow<Long>
         private val rows: Int
@@ -48,10 +48,11 @@ class SettleOnMovingPageTest {
         init {
             val w = VScreenPerception::class.java.declaredClasses.first { it.simpleName == "Watcher" }.declaredConstructors.first().apply { isAccessible = true }.newInstance(d)
             rows = VScreenActivity.rowsFor(d.width, d.height)
-            motion = MotionTrack(VScreenActivity.COLS, rows)
-            w.javaClass.getDeclaredField("motion").apply { isAccessible = true }.set(w, motion)
             @Suppress("UNCHECKED_CAST")
             (VScreenPerception::class.java.getDeclaredField("watchers").apply { isAccessible = true }.get(VScreenPerception) as HashMap<Int, Any>)[d.displayId] = w
+            // A launch onto a new screen is noted before the first frame, and so before there is a track.
+            if (opened != null) VScreenPerception.noteLaunch(d.displayId, opened)
+            motion = w.javaClass.getDeclaredMethod("track", Int::class.java).apply { isAccessible = true }.invoke(w, rows) as MotionTrack
         }
 
         /** 100 ms later; the squares in the first [share] of the page's height have other colours. */
@@ -69,9 +70,9 @@ class SettleOnMovingPageTest {
             motion.feed(SystemClock.elapsedRealtime(), BooleanArray(VScreenActivity.COLS * rows) { it / VScreenActivity.COLS < rows * share && rnd.nextInt(8) != 0 })
         }
     }
-    private fun page(block: (Page, VScreenOffloadHandler) -> Unit) = withTestDisplay("s") { d ->
+    private fun page(opened: String? = null, block: (Page, VScreenOffloadHandler) -> Unit) = withTestDisplay("s") { d ->
         ShadowSystemClock.advanceBy(Duration.ofSeconds(100))
-        try { block(Page(d), VScreenOffloadHandler(RuntimeEnvironment.getApplication())) } finally { VScreenPerception.stop(d.displayId) }
+        try { block(Page(d, opened), VScreenOffloadHandler(RuntimeEnvironment.getApplication())) } finally { VScreenPerception.stop(d.displayId) }
     }
     private val stable = listOf(Cond("stable", CondKind.STABLE))
     /** How long it took, and what was said; null = it ran out. */
@@ -116,6 +117,14 @@ class SettleOnMovingPageTest {
         val probe = Probe(h, p.d, stable)
         val got = waited(p, probe, 1.0, 10_000)
         assertTrue("$got", got != null && got.first <= 3_500)
+        probe.close()
+    }
+
+    @Test fun theOpeningOfAnAppOnANewScreenIsNoAnimation() = page("example.shop") { p, h ->
+        val probe = Probe(h, p.d, stable)
+        assertNull("the app is still opening", waited(p, probe, 1.0, 1_400))
+        val got = waited(p, probe, 0.0)
+        assertTrue("then it rests: $got", got != null && got.first <= 700 && "自己" !in got.second)
         probe.close()
     }
 
