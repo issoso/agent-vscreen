@@ -877,6 +877,26 @@ class VScreenDisplay private constructor(
     /** The viewer's picture (scaled to the size it is shown at); null before the first one. Do not recycle it. */
     fun previewFrame(): Bitmap? = previewBitmap
 
+    /**
+     * No app has been on this screen since [sinceMs] (elapsed realtime). An app that is moved away often leaves no new
+     * frame behind, and its last page went on being shown and read as if it were there. Newer pictures are kept.
+     */
+    internal fun cleared(sinceMs: Long) {
+        synchronized(frameLock) {
+            val cur = latestRecord ?: return
+            if (released || cur.capturedAtMs >= sinceMs || VScreenActivity.uniform(cur.bitmap)) return
+            val empty = Bitmap.createBitmap(cur.bitmap.width, cur.bitmap.height, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.WHITE) }
+            val v = _frameVersion.value + 1
+            latestRecord = cur.copy(bitmap = empty, version = v, capturedAtMs = SystemClock.elapsedRealtime())
+            latestAllZero = false
+            // The viewers go by the whole picture until the pump draws them one of their own again.
+            previewBitmap = null
+            _frameVersion.value = v
+        }
+        _previewVersion.value += 1
+        synchronized(frameSignal) { frameSignal.notifyAll() }
+    }
+
     /** Pump thread only. Returns the populated [scratch] bitmap so [convert] can reuse it without re-copying. */
     private fun drawPreview(img: android.media.Image): Bitmap? {
         return try {

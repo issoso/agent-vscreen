@@ -764,6 +764,10 @@ internal data class RuleTick(val elapsedMs: Long, val stopped: String? = null)
  * it ends at once when the caller went away (CANCELLED) or the screen is gone (CONNECTION_LOST).
  * 2.0.0-beta5 (5.2): when a rule fires via [runRules], [deadline] is extended by the time spent running/settling the rule.
  */
+/** The refusal while the app the screen's owner works on is with the user on the main screen; null when it is not. */
+private fun withUser() = com.kilon.agentvscreen.core.Guard.check(com.kilon.agentvscreen.core.Guard.Act.INPUT, null, BackgroundOperation.state.value.ownerSessionId)
+    as? com.kilon.agentvscreen.core.Guard.Verdict.Deny
+
 internal fun waitOn(
     d: VScreenDisplay,
     probe: Probe?,
@@ -776,8 +780,11 @@ internal fun waitOn(
     var deadline = t0 + maxMs
     val call = Call.current()
     var seen = d.version
+    val without = withUser() == null
     while (true) {
         val tick = SystemClock.elapsedRealtime()
+        // It left while this was waited for: it will not come here.
+        if (without) withUser()?.let { throw ActionError(it.code, it.text) }
         // 2.0.3-beta2 (#83): a reaction right after an action is caught at full speed; after that the wait follows the
         // pump's normal cadence instead of converting the whole frame ~30 times a second.
         d.awaitNewFrame(seen, 100, urgent = tick - t0 < WAIT_URGENT_MS)
@@ -2402,6 +2409,9 @@ private val MOVE_KEYS = (19..22) + 61 + 92 + 93 + 122 + 123
 
 /** The user's per-app rule for the app on the screen. */
 internal fun VScreenOffloadHandler.appRule(d: VScreenDisplay, step: Step, fromRule: Boolean = false) {
+    // The user took the app to the main screen in the middle of the command: what is planned for it is not done to what
+    // lies under it, or to an empty screen.
+    withUser()?.let { throw StepRefused(it.code, it.text) }
     val pkg = runCatching { VScreenShell.topPackage(d.displayId) }.getOrNull() ?: return
     appRuleForPkg(pkg, step, fromRule)
 }

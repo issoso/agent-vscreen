@@ -209,7 +209,7 @@ class LiveScreen : AutoCloseable {
         }
         return if (now - closedAt < LEAVING_MS) APP_CLOSED else null
     }
-    private fun userHasIt() = BackgroundOperation.state.value.takeoverSessionId != null
+    private fun userHasIt() = BackgroundOperation.state.value.takeoverSessionId != null || com.kilon.agentvscreen.core.VScreenOwnership.blocking(Live.SESSION) != null
     private var lookedAt = -LOOK_MS
     private var closedAt = -LEAVING_MS
     /** What [hidden] said last. */

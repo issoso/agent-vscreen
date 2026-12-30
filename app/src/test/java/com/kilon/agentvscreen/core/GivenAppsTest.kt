@@ -59,6 +59,70 @@ class GivenAppsTest {
         assertNotNull("there, with nothing to show just now", VScreenOwnership.givenFor("example.shop"))
     }
 
+    private val held get() = BackgroundOperation.state.value.takeoverSessionId
+    private fun soon(what: String, test: () -> Boolean) { for (i in 0 until 100) { if (test()) return; Thread.sleep(20) }; org.junit.Assert.fail(what) }
+
+    /** The user holds the background screen and has its app on the main one: that was two states, and took two taps to end. */
+    @Test fun oneHandBackEndsBoth() = taken {
+        assertTrue(BackgroundOperation.beginTakeover("s"))
+        assertNotNull("the system did not move it: nothing has changed", VScreenOwnership.giveBack(ctx, "test"))
+        assertEquals("s", held); assertNotNull(VScreenOwnership.givenFor("example.shop"))
+        main = emptyList()
+        assertNull(VScreenOwnership.giveBack(ctx, "test"))
+        assertNull(held); assertNull(VScreenOwnership.givenFor("example.shop"))
+        assertEquals(Guard.Verdict.Allow, input())
+        assertTrue("a second tap is not on its way for ever", VScreenOwnership.returning.value.isEmpty())
+    }
+
+    @Test fun aStoppedAgentGoesOnToo() = taken {
+        BackgroundOperation.userStop(); main = emptyList()
+        VScreenOwnership.giveBack(ctx, "test")
+        assertEquals(false, BackgroundOperation.state.value.userStopped)
+    }
+
+    @Test fun withNoAppAwayItIsTheScreenThatIsHandedBack() = withTestDisplay("s") {
+        BackgroundOperation.beginTakeover("s")
+        assertNull(VScreenOwnership.giveBack(ctx, "test")); assertNull(held)
+    }
+
+    @Test fun nobodyHoldsAScreenWhoseAppTheyClosed() = taken {
+        BackgroundOperation.beginTakeover("s"); main = emptyList()
+        pass(500); pass(3_000)
+        soon("the agent waits for a hand-back that never comes") { held == null }
+    }
+
+    @Test fun closingTheAppDoesNotLiftAStop() = taken {
+        BackgroundOperation.userStop(); main = emptyList()
+        pass(500); pass(3_000); Thread.sleep(200)
+        assertNull(VScreenOwnership.givenFor("example.shop")); assertTrue(BackgroundOperation.state.value.userStopped)
+    }
+
+    @Test fun whatIsStillOnTheScreenIsStillHeld() = taken {
+        BackgroundOperation.beginTakeover("s"); main = emptyList(); ours = listOf(task(13, "example.notes/.Main"))
+        pass(500); pass(3_000); Thread.sleep(200)
+        assertNull(VScreenOwnership.givenFor("example.shop")); assertEquals("s", held)
+    }
+
+    /** The app is moved away and the display draws nothing new: its last page was shown, and read, for as long as it stayed so. */
+    @Test fun thePageOfAnAppThatLeftIsNotShownAnyMore() = withTestDisplay("s") { d ->
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(100))
+        val record = VScreenDisplay::class.java.getDeclaredField("latestRecord").apply { isAccessible = true }
+        val make = record.type.declaredConstructors.first { it.parameterCount == 4 }.apply { isAccessible = true }
+        fun shows(at: Long) = android.graphics.Bitmap.createBitmap(d.width, d.height, android.graphics.Bitmap.Config.ARGB_8888).also { b ->
+            for (y in 0 until b.height step 2) for (x in 0 until b.width) b.setPixel(x, y, 0xff000000.toInt())
+            for (y in 1 until b.height step 2) for (x in 0 until b.width) b.setPixel(x, y, 0xffffffff.toInt())
+            record.set(d, make.newInstance(b, d.version, at, 0))
+        }
+        main = emptyList(); ours = listOf(task(9, "example.shop/.Main")); look()
+        val page = shows(android.os.SystemClock.elapsedRealtime()); val v = d.version
+        look(); assertTrue("it is there", d.latestFrame() === page)
+        ours = emptyList(); main = listOf(task(9, "example.shop/.Main")); pass(1_000)
+        assertTrue(d.latestFrame() !== page); assertTrue(VScreenActivity.uniform(d.latestFrame())); assertTrue(d.version > v)
+        // What is drawn after it left is what is there: a system dialog has no task of its own.
+        val dialog = shows(android.os.SystemClock.elapsedRealtime() + 1); pass(1_000)
+        assertTrue(d.latestFrame() === dialog)
+    }
+
     @Test fun aCopyTheUserAgreedToIsTheAgents() = taken {
         assertTrue("not without asking", Guard.check(Guard.Act.OPEN, "example.shop", "s") is Guard.Verdict.Deny)
         VScreenOwnership.agentLaunched("s", "example.shop")

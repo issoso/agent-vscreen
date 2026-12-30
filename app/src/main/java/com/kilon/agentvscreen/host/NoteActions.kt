@@ -27,7 +27,8 @@ class NoteActions : BroadcastReceiver() {
                 val pending = runCatching { goAsync() }.getOrNull()
                 Thread({
                     try {
-                        com.kilon.agentvscreen.core.VScreenOwnership.handBack(app, pkg, "notification")
+                        val line = com.kilon.agentvscreen.core.VScreenOwnership.handBack(app, pkg, "notification")
+                        if (com.kilon.agentvscreen.core.VScreenOwnership.givenFor(pkg) != null) com.kilon.agentvscreen.ui.sayShort(app, line)
                     } finally {
                         runCatching { pending?.finish() }
                     }

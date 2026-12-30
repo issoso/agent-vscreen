@@ -230,7 +230,7 @@ private fun Controls(live: Live.State, s: BackgroundOperation.State, mine: Boole
         RoundButton(if (on) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff, tr(S.live_voice_reply), c.primary) { LivePrefs.set(ctx, LivePrefs.Sense.VOICE, !on) }
     }
     if (mine) {
-        if (s.takeoverSessionId != null) RoundButton(Icons.Filled.SmartToy, tr(S.fullscreen_activity_hand_back_to_agent), Palette.takeover, filled = true) { BackgroundOperation.userResume() }
+        if (s.takeoverSessionId != null || withUser(s) != null) RoundButton(Icons.Filled.SmartToy, tr(S.fullscreen_activity_hand_back_to_agent), Palette.takeover, filled = true) { giveBack(ctx, "Skydive page") }
         else RoundButton(Icons.Filled.PanTool, tr(S.fullscreen_activity_take_over), c.primary) { if (BackgroundOperation.beginTakeover(Live.SESSION)) Surface.openLive(ctx.applicationContext) }
     }
 }

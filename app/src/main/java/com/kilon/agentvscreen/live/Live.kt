@@ -517,7 +517,7 @@ object Live {
                             else { asked = true; goneAt = Clock.monoMs(); fact("the screen is gone, asked for again"); onWorker { claim(null) } }
                         }
                         !up -> {}
-                        s.takeoverSessionId != null -> { if (_state.value.phase != Phase.HELD) phase(Phase.HELD); lastAt.set(Clock.monoMs()) }
+                        s.takeoverSessionId != null || com.kilon.agentvscreen.core.VScreenOwnership.blocking(SESSION) != null -> { if (_state.value.phase != Phase.HELD) phase(Phase.HELD); lastAt.set(Clock.monoMs()) }
                         held -> { if (_state.value.phase != Phase.CHECKING) phase(Phase.CHECKING); lastAt.set(Clock.monoMs()) }
                         else -> {
                             val quiet = Clock.monoMs() - lastAt.get()

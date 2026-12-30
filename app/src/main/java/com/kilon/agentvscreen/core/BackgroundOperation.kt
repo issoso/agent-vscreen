@@ -987,8 +987,8 @@ object BackgroundOperation {
         AppLogger.info(TAG, "user stop")
     }
 
-    /** 1.1: hand back to the agent after Stop or takeover; its next action is told to look first. */
-    fun userResume() {
+    /** 1.1: hand back to the agent after Stop or takeover; its next action is told to look first. [told]: it has heard of it already. */
+    fun userResume(told: Boolean = false) {
         val s = _state.value
         // 1.4.2-beta4: owed across turns too (the agent's turn may have ended while the user held the screen).
         synchronized(lock) { s.ownerSessionId?.let { oweReread(it) } }
@@ -998,7 +998,7 @@ object BackgroundOperation {
         // 1.4.2: handing back the user's own screen ends their turn: it idles, and the next agent may take it over.
         if (ManualScreen.isManual(s.ownerSessionId)) { ManualScreen.end(); return }
         if (s.takeoverSessionId != null || s.userStopped) {
-            postHandback(s.ownerSessionId, if (s.userStopped) "resume" else "takeover")
+            if (!told) postHandback(s.ownerSessionId, if (s.userStopped) "resume" else "takeover")
             idleAfterTakeover()
         }
     }

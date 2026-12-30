@@ -373,6 +373,42 @@ class OverlayShotTest {
     }
 }
 
+/** The app is with the user on the main screen: the same is said by the large window, the small one and the tab. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(application = android.app.Application::class, qualifiers = "w900dp-h700dp-xhdpi")
+class WithUserShotTest {
+    @Test fun windows() {
+        animateLook = false; Glass.blurOk = false
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        com.kilon.agentvscreen.host.AppLogger.init(app); com.kilon.agentvscreen.api.ApiConfig.init(app); com.kilon.agentvscreen.Changes.markSeen(app)
+        val own = com.kilon.agentvscreen.core.VScreenOwnership
+        val me = com.kilon.agentvscreen.core.ManualScreen.SESSION
+        own.movedByUser(app, "default", "com.android.chrome", 7, null); own.movedByUser(app, me, "com.android.calculator", 8, null)
+        val base = com.kilon.agentvscreen.core.BackgroundOperation.State(ownerSessionId = "default", displayId = 5, screenWidth = 1080, screenHeight = 2340, connection = com.kilon.agentvscreen.core.BackgroundOperation.Connection.READY)
+        val states = listOf(base.copy(operating = true), base.copy(takeoverSessionId = "default"), base.copy(userStopped = true), base.copy(ownerSessionId = me, takeoverSessionId = me))
+        try {
+            for ((name, small, width) in listOf(Triple("large", false, 190), Triple("small", true, 94))) {
+                val seen = mutableListOf<String>()
+                val a = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup().get()
+                Overlay.mini.value = small; Overlay.widthPx.floatValue = width * a.resources.displayMetrics.density
+                a.setContent { AvsTheme {
+                    androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.background(androidx.compose.ui.graphics.Color(0xFFE9EBF2)).padding(12.dp)) {
+                        states.forEach { st -> OverlayContent(st) { if (small) seen += it } }
+                        if (small) { OverlayContent(states[0].copy(miniShowControls = true)) { seen += it }; DockTab(modeOf(states[0], WithUser("Chrome", manual = false, busy = false)), true) }
+                    }
+                } }
+                repeat(20) { ShadowLooper.idleMainLooper(); Thread.sleep(20) }
+                org.junit.Assert.assertTrue("the small window shows the page the app has left", seen.isEmpty())
+                System.getenv("AVS_SHOTS")?.let { out ->
+                    val v = a.window.decorView; val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(b))
+                    FileOutputStream(File(out, "with-user-$name.png")).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                }
+            }
+        } finally { Overlay.mini.value = false; own.clear(app, "test") }
+    }
+}
+
 /** 1.4.0-beta4: the request card of the one screen page, in each moment (only when AVS_SHOTS is set). */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

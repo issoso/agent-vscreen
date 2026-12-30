@@ -162,7 +162,8 @@ fun OverviewTab(bottom: Dp) {
         if (snapshot != null) health = snapshot
     }
     var shield by remember { mutableStateOf(false) }
-    val mode = modeOf(s)
+    val with = withUser(s)
+    val mode = modeOf(s, with)
     // What only the user can fix. A stop the user pressed is not "broken": the stage says it and offers to resume.
     // 1.4.0-beta4: a service the user turned off is their choice, not a fault: the stage says so (no fix card).
     val svc by ServiceControl.state.collectWhileVisible()
@@ -177,7 +178,7 @@ fun OverviewTab(bottom: Dp) {
     }
     val lastApp = appOf(tasks.firstOrNull()?.pkg).first
     val title = when (home) {
-        Home.ACTING -> s.agentTitle ?: (lastApp?.let { tr(S.overview_working_in, it) } ?: Palette.word(mode))
+        Home.ACTING -> with?.let { tr(S.overlay_is_on_your_main_screen, it.app) } ?: s.agentTitle ?: (lastApp?.let { tr(S.overview_working_in, it) } ?: Palette.word(mode))
         Home.IDLE -> if (off) tr(S.overview_service_off) else if (s.userStopped) tr(S.look_agent_stopped) else tr(S.overview_standby)
         Home.BROKEN -> tr(S.overview_needs_you)
         Home.FIRST -> tr(S.overview_connect_an_agent)
@@ -200,7 +201,7 @@ fun OverviewTab(bottom: Dp) {
             AnimatedContent(home, modifier = m, transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(200)) }, label = "stage") { h ->
                 Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
                     when (h) {
-                        Home.ACTING, Home.IDLE -> Stage(s, mode, tasks.firstOrNull(), off, svc == ServiceControl.State.HIDDEN) { shield = true }
+                        Home.ACTING, Home.IDLE -> Stage(s, mode, tasks.firstOrNull(), off, svc == ServiceControl.State.HIDDEN, with) { shield = true }
                         Home.BROKEN -> FixCard(problems, setupLeft)
                         Home.FIRST -> FirstUse(setupLeft)
                     }
@@ -243,7 +244,7 @@ fun OverviewTab(bottom: Dp) {
  * landscape screen gets the card's full width with the words under it instead of a sliver beside them.
  */
 @Composable
-private fun Stage(s: BackgroundOperation.State, mode: Mode, last: TaskLog.Card?, off: Boolean = false, onDemand: Boolean = false, power: () -> Unit = {}) {
+private fun Stage(s: BackgroundOperation.State, mode: Mode, last: TaskLog.Card?, off: Boolean = false, onDemand: Boolean = false, with: WithUser? = null, power: () -> Unit = {}) {
     val ctx = LocalContext.current
     val live = s.displayId != null && !s.idle
     val ratio = if (s.screenHeight > 0) s.screenWidth.toFloat() / s.screenHeight else 0.45f
@@ -252,7 +253,8 @@ private fun Stage(s: BackgroundOperation.State, mode: Mode, last: TaskLog.Card?,
     val open = { Surface.openLive(appCtx) }
     val picture = @Composable { m: Modifier ->
         Box(m.aspectRatio(ratio).glowBorder(if (live) mode else Mode.IDLE, 16.dp, pad = 5.dp).clickable(enabled = s.displayId != null) { open() }) {
-            if (s.displayId != null) ScreenThumb(s.ownerSessionId ?: "default", Modifier.fillMaxSize(), 16.dp)
+            if (with != null) WithUserCover(with, 0.8f, Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)), brief = true)
+            else if (s.displayId != null) ScreenThumb(s.ownerSessionId ?: "default", Modifier.fillMaxSize(), 16.dp)
             else TaskFrame(last?.frames?.lastOrNull(), Modifier.fillMaxSize(), 16.dp)
             if (!live) Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.35f)))
         }
@@ -262,24 +264,24 @@ private fun Stage(s: BackgroundOperation.State, mode: Mode, last: TaskLog.Card?,
             picture(Modifier.fillMaxWidth())
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.Bottom) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { StageWords(s, mode, last, live, app, icon, off, onDemand) }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { StageWords(s, mode, last, live, app, icon, off, onDemand, with) }
                 Spacer(Modifier.width(8.dp))
-                StageActions(s, live, open, off, widest = 60.dp, power)
+                StageActions(s, live, open, off, widest = 60.dp, with, power)
             }
         } else Row {
             picture(Modifier.width(112.dp))
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f).height(112.dp / ratio), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StageWords(s, mode, last, live, app, icon, off, onDemand)
+                StageWords(s, mode, last, live, app, icon, off, onDemand, with)
                 Spacer(Modifier.weight(1f))
-                StageActions(s, live, open, off, widest = 84.dp, power)
+                StageActions(s, live, open, off, widest = 84.dp, with, power)
             }
         }
     }
 }
 
 @Composable
-private fun StageWords(s: BackgroundOperation.State, mode: Mode, last: TaskLog.Card?, live: Boolean, app: String?, icon: androidx.compose.ui.graphics.ImageBitmap?, off: Boolean, onDemand: Boolean = false) {
+private fun StageWords(s: BackgroundOperation.State, mode: Mode, last: TaskLog.Card?, live: Boolean, app: String?, icon: androidx.compose.ui.graphics.ImageBitmap?, off: Boolean, onDemand: Boolean = false, with: WithUser? = null) {
     val c = MiuixTheme.colorScheme
     val serviceAlive by HostService.alive.collectWhileVisible()
     val statusLine = when {
@@ -290,7 +292,7 @@ private fun StageWords(s: BackgroundOperation.State, mode: Mode, last: TaskLog.C
         else -> tr(S.overview_standby)
     }
     val mainLine = when {
-        live -> humanAction(LocalContext.current, s.action ?: Palette.word(mode))
+        live -> if (with != null) Palette.word(mode) else humanAction(LocalContext.current, s.action ?: Palette.word(mode))
         off -> tr(S.overview_the_service_is_off_agents)
         onDemand && !serviceAlive -> tr(S.overview_on_demand_ready_to_open)
         else -> tr(S.overview_standby_created_when_an_agent)
@@ -312,7 +314,7 @@ private fun StageWords(s: BackgroundOperation.State, mode: Mode, last: TaskLog.C
 }
 
 @Composable
-private fun StageActions(s: BackgroundOperation.State, live: Boolean, open: () -> Unit, off: Boolean, widest: Dp, power: () -> Unit) {
+private fun StageActions(s: BackgroundOperation.State, live: Boolean, open: () -> Unit, off: Boolean, widest: Dp, with: WithUser?, power: () -> Unit) {
     val c = MiuixTheme.colorScheme
     val ctx = LocalContext.current
     val host = LocalHost.current
@@ -336,7 +338,7 @@ private fun StageActions(s: BackgroundOperation.State, live: Boolean, open: () -
     ActionRow(if (off) listOf(StageAction(Icons.Filled.PowerSettingsNew, tr(S.overview_turn_on), c.primary, onClick = power)) else buildList {
         // 1.4.2: the user opens an app on the screen themselves (no agent needed) when nothing runs on it.
         if (!live) add(StageAction(Icons.Filled.Apps, tr(S.overview_open_app), c.primary) { picking = true })
-        if (live) add(StageAction(Icons.Filled.PanTool, tr(S.fullscreen_activity_take_over), c.primary, enabled = !s.userStopped) {
+        if (live && with == null) add(StageAction(Icons.Filled.PanTool, tr(S.fullscreen_activity_take_over), c.primary, enabled = !s.userStopped) {
             s.ownerSessionId?.let { BackgroundOperation.beginTakeover(it) }; open()
         })
         if (s.userStopped) add(StageAction(Icons.Filled.PlayArrow, tr(S.overview_resume_agent), c.primary) { BackgroundOperation.userResume() })
@@ -566,7 +568,8 @@ private fun NeedsGroup() {
     val review = (lessonNow as? com.kilon.agentvscreen.cmd.Lesson.Review)?.result
     var sureDiscard by remember(review) { mutableStateOf(false) }
     val givenAll by com.kilon.agentvscreen.core.VScreenOwnership.given.collectAsState()
-    val given = givenAll.values.sortedBy { it.at }
+    // An app of the user's own screen keeps nobody waiting.
+    val given = givenAll.values.filter { !com.kilon.agentvscreen.core.ManualScreen.isManual(it.session) }.sortedBy { it.at }
     val s by BackgroundOperation.state.collectAsState()
     val refused by com.kilon.agentvscreen.host.Needs.waiting.collectAsState()
     var tick by remember { mutableIntStateOf(0) }

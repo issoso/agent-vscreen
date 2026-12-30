@@ -118,7 +118,7 @@ internal class LiveHands(
         }
         val (pic, basis) = screen.decision(step.stamp)
         val state = BackgroundOperation.state.value
-        val blocked = state.takeoverSessionId != null || state.userStopped
+        val blocked = state.takeoverSessionId != null || state.userStopped || com.kilon.agentvscreen.core.VScreenOwnership.blocking(Live.SESSION) != null
         if (step.commands.any { needsPicture(it) } && (blocked || pic == null || !screen.current(pic))) {
             why = when { blocked -> "user has control"; pic == null -> "no picture, ${screen.lag(step.stamp)} ms"; else -> "screen changed" }
             lift()
@@ -377,6 +377,7 @@ internal class LiveHands(
         board.clearPlaced()
         Guard.require(Guard.Act.OPEN, pkg, Live.SESSION)
         with(handler) { if (!openNow(Live.SESSION, pkg) { if (!call.cancelled) note(tr(S.live_strayed, VScreenKnowledge.label(pkg) ?: pkg)) }) doLaunch(Live.SESSION, pkg, null, false) }
+        com.kilon.agentvscreen.core.VScreenOwnership.agentLaunched(Live.SESSION, pkg)
     }
 
     private fun packageOf(app: String): String? = bestApp(AppCatalog.launchable(), app)?.pkg
