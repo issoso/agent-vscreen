@@ -1,5 +1,13 @@
 package com.kilon.agentvscreen.ui
 
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -42,7 +50,21 @@ object Edge {
     val text = 28.dp
     val card = 12.dp
     val slot = 16.dp
+    /** A button on a page that fills the display: this far in from the side, clear of the rounded corner. */
+    val corner = 20.dp
+
+    /**
+     * Where a page that fills the display may put buttons and words. The status bar's height counts while the bar is
+     * hidden too: the camera, and the capsule some systems draw around it, are still there. A cutout at the side counts
+     * when the phone is turned.
+     */
+    @OptIn(ExperimentalLayoutApi::class)
+    val clear: WindowInsets @Composable get() = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
 }
+
+/** Keeps a page's top, and its sides, clear of [Edge.clear]. */
+@Composable
+fun Modifier.clearOfTop(): Modifier = windowInsetsPadding(Edge.clear.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
 
 /**
  * 2.0.1-beta2 (rainbow: the state dot overlapped its title, and the second line slid under the dot). A status line:

@@ -138,6 +138,7 @@ fun LiveTab(bottom: Dp) {
             LastSession()
             Response(provider, account.plan, ::change)
             Senses()
+            if (provider.voice) Hearing()
             Around(provider, account)
         }
     }
@@ -317,6 +318,20 @@ internal fun Senses() {
                 SenseTile(Icons.AutoMirrored.Outlined.VolumeUp, tr(S.live_voice_reply), LivePrefs.Sense.VOICE in on, Modifier.weight(1f)) { flip(LivePrefs.Sense.VOICE) }
             }
         }
+    }
+}
+
+/** How the user is heard. Counts from the next session on. */
+@Composable
+private fun Hearing() {
+    val ctx = LocalContext.current
+    val ear by LivePrefs.ear.collectAsState()
+    Group(tr(S.live_hearing)) {
+        Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr(S.live_mic), fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(72.dp))
+            Box(Modifier.weight(1f)) { Segmented(listOf(tr(S.live_mic_call), tr(S.live_mic_dictation)), if (ear.dictation) 1 else 0) { LivePrefs.setEar(ctx, ear.copy(dictation = it == 1)) } }
+        }
+        SwitchPreference(checked = ear.onlyUser, onCheckedChange = { LivePrefs.setEar(ctx, ear.copy(onlyUser = it)) }, title = tr(S.live_only_user))
     }
 }
 

@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -101,7 +100,7 @@ class AskActivity : PageActivity() {
     private fun Gone() {
         val cs = MiuixTheme.colorScheme
         Column(
-            Modifier.fillMaxSize().statusBarsPadding().padding(24.dp),
+            Modifier.fillMaxSize().clearOfTop().padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -152,7 +151,7 @@ class AskActivity : PageActivity() {
 
         val accent = cs.primary
 
-        Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
+        Column(Modifier.fillMaxSize().clearOfTop().imePadding()) {
             // Compact native Miuix top bar.
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),

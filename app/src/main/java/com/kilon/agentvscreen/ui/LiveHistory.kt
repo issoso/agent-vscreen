@@ -56,7 +56,7 @@ fun LiveHistoryPage() {
         open?.let { e ->
             Column(Modifier.padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    e.lines.forEach { Bubble(it) }
+                    Lines(e.lines)
                     e.fault?.let { Text(it, fontSize = 13.sp, lineHeight = 18.sp, color = Palette.stopped, modifier = Modifier.padding(horizontal = 6.dp)) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

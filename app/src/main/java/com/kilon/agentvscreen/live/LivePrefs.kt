@@ -10,6 +10,8 @@ object LivePrefs {
     private const val K_ON = "enabled"
     private const val K_PROVIDER = "provider"
     private const val K_AGENTS = "agents"
+    private const val K_DICTATION = "mic_dictation"
+    private const val K_ONLY_USER = "only_user"
 
     private val on = MutableStateFlow(true)
     /** Whether the page is in the bottom bar (Settings > Experimental). */
@@ -31,12 +33,25 @@ object LivePrefs {
     private val shown = MutableStateFlow(Sense.entries.toSet())
     val senses = shown.asStateFlow()
 
+    /**
+     * How the user is heard. [dictation]: by the microphone the phone keeps for speech recognition, with little done to
+     * the sound, not by the one for calls. [onlyUser]: what is not their voice goes out as silence ([LiveSpeech]).
+     */
+    data class Ear(val dictation: Boolean = false, val onlyUser: Boolean = true)
+    private val hears = MutableStateFlow(Ear())
+    val ear = hears.asStateFlow()
+    fun setEar(ctx: Context, e: Ear) {
+        prefs(ctx).edit().putBoolean(K_DICTATION, e.dictation).putBoolean(K_ONLY_USER, e.onlyUser).apply()
+        hears.value = e
+    }
+
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     fun load(ctx: Context) {
         val p = prefs(ctx)
         on.value = p.getBoolean(K_ON, true)
         sends.value = p.getBoolean(K_AGENTS, true)
+        hears.value = Ear(p.getBoolean(K_DICTATION, false), p.getBoolean(K_ONLY_USER, true))
         shown.value = Sense.entries.filter { p.getBoolean(it.key, true) }.toSet()
     }
 

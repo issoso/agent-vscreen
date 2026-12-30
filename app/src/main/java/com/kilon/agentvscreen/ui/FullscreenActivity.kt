@@ -1,11 +1,17 @@
 package com.kilon.agentvscreen.ui
 
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
 import com.kilon.agentvscreen.S
 import androidx.compose.foundation.layout.offset
 import com.kilon.agentvscreen.steps
 import com.kilon.agentvscreen.tr
 
-import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -33,15 +39,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,18 +51,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.ime
 import com.kilon.agentvscreen.core.VScreenTyping
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FiberManualRecord
@@ -115,8 +114,8 @@ import kotlin.math.hypot
 /**
  * The background screen full screen, as a native page: edge-to-edge and immersive, the picture fitted with the same
  * breathing border as the floating window. Hold the picture 0.5 s to take over; then taps, long presses and swipes go
- * to the background screen, and the bottom bar gives back / home / typing / enter. Stop, hand back and "move this
- * app to my screen" are one tap away.
+ * to the background screen, and the bar gives back, typing and the hand-back. What is done once in a while is behind one
+ * button at the top.
  */
 class FullscreenActivity : PageActivity() {
     override val closeWhenHidden = true
@@ -374,14 +373,15 @@ class FullscreenActivity : PageActivity() {
         val density = LocalDensity.current
         val cs = MiuixTheme.colorScheme
         val neutralVeil = cs.surfaceContainer
-        var topEdge by remember { mutableFloatStateOf(0f) }
-        var rowH by remember { mutableFloatStateOf(0f) }
-        val navBottom = WindowInsets.navigationBars.getBottom(density).toFloat()
+        // Turned, there is width to spare and no height: the buttons stand at the side.
+        val wide = win.width > win.height
+        var menu by remember { mutableStateOf(false) }
+        BackHandler(enabled = menu) { menu = false }
         val showCard = req != null || recording || prepId != null
         Box(Modifier.fillMaxSize().background(cs.surface)) {
             // The picture, fitted, with its border.
-            BoxWithConstraints(Modifier.fillMaxSize().padding(top = with(density) { topEdge.toDp() } + 6.dp,
-                bottom = with(density) { ((if (hideControls) 0f else rowH) + navBottom).toDp() } + 24.dp + 6.dp, start = 14.dp, end = 14.dp),
+            BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(Edge.clear).padding(top = BAR + 8.dp, start = 14.dp,
+                bottom = if (wide || hideControls) 14.dp else BAR + 24.dp, end = if (wide && !hideControls) BAR + 24.dp else 14.dp),
                 contentAlignment = Alignment.Center) {
                 val aspect = Overlay.aspect()
                 val boxAspect = maxWidth / maxHeight
@@ -490,11 +490,30 @@ class FullscreenActivity : PageActivity() {
                 }
             }
 
-            // Top block: the bar (it sets the picture's top), and the request card floating under it when at the top.
+            // 1.4.0-beta4: turn the page to landscape and back, whatever the phone's rotation lock says (a
+            // landscape app is small on an upright page). Without recreating the page: the takeover goes on.
+            val lesson = recording || prepId != null // ended with 完成 / 不教 on the strip, not by closing the screen
+            val runs = mode == Mode.ACTING || mode == Mode.STANDBY
+            val more = buildList {
+                // 示教: record what you do here as steps an agent can run again (its controls are on the card).
+                if (takenOver && !lesson && !mark.finding) add(Key(Icons.Filled.FiberManualRecord, tr(S.fullscreen_activity_teach_record_what_you_do), fg = Palette.stopped) {
+                    if (Teach.start(session, null, null)) toast(tr(if (Teach.recAskId() != null) S.fullscreen_activity_recording_do_it_as_usual else S.fullscreen_activity_recording_no_agent_is_waiting))
+                })
+                if (mode == Mode.STOPPED && with == null) add(Key(Icons.Filled.PhoneAndroid, tr(S.fullscreen_activity_move_to_main_screen), onClick = ::toMain))
+                if (wide || s.screenWidth > s.screenHeight) add(Key(Icons.Filled.ScreenRotation, tr(if (wide) S.fullscreen_activity_switch_to_portrait else S.fullscreen_activity_switch_to_landscape)) {
+                    requestedOrientation = if (wide) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                })
+                if (!lesson && !runs) add(Key(Icons.Filled.Close, tr(S.fullscreen_activity_close_screen)) {
+                    com.kilon.agentvscreen.host.CloseBehavior.onWindowClose(applicationContext, session = session, fromFullscreen = true); back()
+                })
+            }
+            LaunchedEffect(more.size) { if (more.size < 2) menu = false }
+
+            // Top block: the bar, and the request card floating under it when at the top.
             val topBtnBg = cs.surfaceContainer.copy(alpha = 0.94f)
             val topBtnFg = cs.onSurface
-            Column(Modifier.fillMaxWidth().statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().onGloballyPositioned { topEdge = it.boundsInRoot().bottom }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.fillMaxWidth().clearOfTop()) {
+            Row(Modifier.fillMaxWidth().height(BAR).padding(horizontal = Edge.corner), verticalAlignment = Alignment.CenterVertically) {
                 // 1.4.0-beta11: 小窗 only leaves the page; a lesson goes on in the floating window (it never stops one).
                 Circle(Icons.Filled.CloseFullscreen, tr(S.fullscreen_activity_small_window), topBtnBg, topBtnFg, cs.dividerLine) { back() }
                 Spacer(Modifier.width(10.dp))
@@ -521,23 +540,10 @@ class FullscreenActivity : PageActivity() {
                         )
                     }
                 }
-                // 1.4.0-beta4: turn the page to landscape and back, whatever the phone's rotation lock says (a
-                // landscape app is small on an upright page). Without recreating the page: the takeover goes on.
-                val wide = androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
-                // 1.4.0-beta5: only when it helps: a landscape picture on an upright page, or the page already turned.
-                if (wide || s.screenWidth > s.screenHeight) {
-                    Circle(Icons.Filled.ScreenRotation, if (wide) tr(S.fullscreen_activity_switch_to_portrait) else tr(S.fullscreen_activity_switch_to_landscape), topBtnBg, topBtnFg, cs.dividerLine) {
-                        requestedOrientation = if (wide) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    }
-                    Spacer(Modifier.width(8.dp))
-                }
-                when {
-                    recording || prepId != null -> {} // ended with 完成 / 不教 on the strip, not by closing the screen
-                    mode == Mode.ACTING || mode == Mode.STANDBY -> Pill(tr(S.fullscreen_activity_stop_agent), Icons.Filled.Stop, Palette.stopped, Color.White) { BackgroundOperation.userStop() }
-                    else -> Circle(Icons.Filled.Close, tr(S.fullscreen_activity_close_screen), topBtnBg, topBtnFg, cs.dividerLine) {
-                        com.kilon.agentvscreen.host.CloseBehavior.onWindowClose(applicationContext, session = session, fromFullscreen = true); back()
-                    }
-                }
+                Spacer(Modifier.width(10.dp))
+                if (more.size > 1) Circle(Icons.Filled.MoreHoriz, tr(S.fullscreen_activity_more), topBtnBg, topBtnFg, cs.dividerLine) { menu = !menu }
+                else more.firstOrNull()?.let { Circle(it.icon, it.label, topBtnBg, it.fg ?: topBtnFg, cs.dividerLine, it.onClick) }
+                if (runs && !lesson) { Spacer(Modifier.width(8.dp)); Pill(tr(S.fullscreen_activity_stop_agent), Icons.Filled.Stop, Palette.stopped, Color.White) { BackgroundOperation.userStop() } }
             }
 
             // 1.3.0-beta14: what the agent asked to be shown, in full, while the user shows it.
@@ -549,7 +555,7 @@ class FullscreenActivity : PageActivity() {
             // that could be dragged): folded, the request is a ball floating over the picture, dragged anywhere, tapped
             // to open again.
             if (showCard && BriefPlace.ball) {
-                Box(Modifier.align(Alignment.TopEnd).padding(top = 96.dp, end = 16.dp)
+                Box(Modifier.align(Alignment.TopEnd).clearOfTop().padding(top = BAR + 10.dp, end = Edge.corner)
                     .offset { androidx.compose.ui.unit.IntOffset(BriefPlace.dx.toInt(), BriefPlace.dy.toInt()) }
                     .size(52.dp).glassSheet(CircleShape).border(1.5.dp, cs.primary.copy(alpha = 0.55f), CircleShape)
                     .pointerInput(Unit) { detectDragGestures { ch, d -> ch.consume(); BriefPlace.dx += d.x; BriefPlace.dy += d.y } }
@@ -565,8 +571,27 @@ class FullscreenActivity : PageActivity() {
                     modifier = Modifier.glassSheet(RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 8.dp))
             }
 
+            // What is used all the time, three at most: the keyboard the user types on has its own delete and enter.
+            fun keys() = buildList {
+                val green = Color(0xFF052E1C)
+                fun hand(busy: Boolean = false, label: String = tr(S.fullscreen_activity_hand_back_to_agent), icon: ImageVector = Icons.Filled.SmartToy, go: () -> Unit) =
+                    add(Key(icon, label, Palette.takeover.copy(alpha = if (busy) 0.5f else 1f), green, named = true) { if (!busy) go() })
+                if (with != null) {
+                    add(Key(Icons.AutoMirrored.Filled.OpenInNew, tr(S.overview_open), named = true) { openOnMain(this@FullscreenActivity, with) })
+                    hand(with.busy, with.handBack, with.mark) { giveBack(applicationContext, "full screen") }
+                } else if (takenOver) {
+                    add(Key(Icons.AutoMirrored.Filled.ArrowBack, tr(S.app_back)) { vscreenUserInput(session) { Teach.key("back"); VScreenShell.key(it, "back") } })
+                    add(Key(Icons.Filled.Keyboard, tr(S.fullscreen_activity_type), if (typing) cs.primary else null, if (typing) cs.onPrimary else null) { typing = !typing })
+                    if (!recording && prepId == null && !mark.finding) hand { BackgroundOperation.userResume() }
+                } else {
+                    if (mode == Mode.STOPPED) hand { BackgroundOperation.userResume() }
+                    add(Key(Icons.Filled.TouchApp, tr(S.fullscreen_activity_take_over), cs.primary, cs.onPrimary, named = true) { BackgroundOperation.beginTakeover(session) })
+                    if (mode != Mode.STOPPED) add(Key(Icons.Filled.PhoneAndroid, tr(S.fullscreen_activity_move_to_main_screen), named = true, onClick = ::toMain))
+                }
+            }
+
             // Bottom block: floats over the picture and rides on top of the keyboard.
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().navigationBarsPadding().padding(12.dp),
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsPadding(Edge.clear.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom).union(WindowInsets.ime)).padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (showCard && !BriefPlace.ball && BriefPlace.bottom) RequestCard(req, session, recording, prepId != null && !recording, teachN ?: 0, paused, takenOver, mark, ::markReply,
                     onFold = { BriefPlace.ball = true }, onMove = { BriefPlace.bottom = false }, atBottom = true, startSaying = sayNow.value, fieldMark = fieldMark, fieldRevealProtected = protection.phase.showSensitiveContent)
@@ -599,39 +624,44 @@ class FullscreenActivity : PageActivity() {
                         onKey = { k -> if (k == "enter") Teach.commitTyping(); vscreenUserInput(session) { Teach.key(k); VScreenShell.key(it, k) } },
                     ).also { view = it } }, Modifier.size(1.dp).alpha(0f))
                 }
-                if (!hideControls) Row(Modifier.onSizeChanged { rowH = it.height.toFloat() }.eatTouches().glassSheet(RoundedCornerShape(30.dp)).padding(horizontal = 7.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (with != null) {
-                        Pill(tr(S.overview_open), Icons.AutoMirrored.Filled.OpenInNew, cs.secondaryContainer, cs.primary) { openOnMain(this@FullscreenActivity, with) }
-                        Pill(with.handBack, with.mark, Palette.takeover.copy(alpha = if (with.busy) 0.5f else 1f), Color(0xFF052E1C)) { if (!with.busy) giveBack(applicationContext, "full screen") }
-                    } else if (takenOver) {
-                        Circle(Icons.AutoMirrored.Filled.ArrowBack, tr(S.app_back), cs.secondaryContainer, cs.onSurface) { vscreenUserInput(session) { Teach.key("back"); VScreenShell.key(it, "back") } }
-                        Circle(Icons.Filled.Keyboard, tr(S.fullscreen_activity_type), if (typing) cs.primary else cs.secondaryContainer, if (typing) cs.onPrimary else cs.onSurface) { typing = !typing }
-                        if (!typing) Circle(Icons.AutoMirrored.Filled.Backspace, tr(S.automation_delete), cs.secondaryContainer, cs.onSurface) { vscreenUserInput(session) { Teach.key("del"); VScreenShell.key(it, "del") } }
-                        if (!typing) Circle(Icons.AutoMirrored.Filled.KeyboardReturn, tr(S.fullscreen_activity_enter), cs.secondaryContainer, cs.onSurface) { vscreenUserInput(session) { Teach.key("enter"); VScreenShell.key(it, "enter") } }
-                        // 示教: record what you do here as steps an agent can run again (its controls are on the card).
-                        if (!recording && prepId == null && !mark.finding) {
-                            Circle(Icons.Filled.FiberManualRecord, tr(S.fullscreen_activity_teach_record_what_you_do), Palette.stopped.copy(alpha = 0.14f), Palette.stopped) {
-                                if (Teach.start(session, null, null)) toast(if (Teach.recAskId() != null) tr(S.fullscreen_activity_recording_do_it_as_usual)
-                                    else tr(S.fullscreen_activity_recording_no_agent_is_waiting))
-                            }
-                            Pill(tr(S.fullscreen_activity_hand_back_to_agent), Icons.Filled.SmartToy, Palette.takeover, Color(0xFF052E1C)) { BackgroundOperation.userResume() }
-                        }
-                    } else {
-                        if (mode == Mode.STOPPED) Pill(tr(S.fullscreen_activity_hand_back_to_agent), Icons.Filled.SmartToy, Palette.takeover, Color(0xFF052E1C)) { BackgroundOperation.userResume() }
-                        Pill(tr(S.fullscreen_activity_take_over), Icons.Filled.TouchApp, cs.primary, cs.onPrimary) {
-                            BackgroundOperation.beginTakeover(session)
-                        }
-                        Pill(tr(S.fullscreen_activity_move_to_main_screen), Icons.Filled.PhoneAndroid, cs.secondaryContainer, cs.primary) {
-                            Thread {
-                                val (ok, msg) = runCatching { VScreenHandoff.userToMain(applicationContext, session) }.getOrElse { false to (it.message ?: tr(S.fullscreen_activity_failed)) }
-                                toast(msg); if (ok) runOnUiThread { back() }
-                            }.start()
-                        }
-                    }
-                }
+                if (!wide && !hideControls) Row(Modifier.eatTouches().glassSheet(CircleShape).padding(6.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) { Keys(keys(), named = true) }
+            }
+            if (wide && !hideControls) Column(Modifier.align(Alignment.CenterEnd).windowInsetsPadding(Edge.clear).padding(end = 12.dp).eatTouches().glassSheet(CircleShape).padding(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) { Keys(keys(), named = false) }
+
+            if (menu) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { menu = false } })
+            AnimatedVisibility(menu, Modifier.align(Alignment.TopEnd).clearOfTop().padding(top = BAR, end = Edge.corner), enter = fadeIn(), exit = fadeOut()) { More(more, Modifier) { menu = false } }
+        }
+    }
+
+    /** What is done once in a while. */
+    @Composable
+    private fun More(keys: List<Key>, modifier: Modifier, done: () -> Unit) = Column(modifier.width(IntrinsicSize.Max).eatTouches().glassSheet(RoundedCornerShape(22.dp)).padding(vertical = 6.dp)) {
+        keys.forEach { k ->
+            Row(Modifier.fillMaxWidth().clickable { done(); k.onClick() }.padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(k.icon, null, tint = k.fg ?: MiuixTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                Text(k.label, color = MiuixTheme.colorScheme.onSurface, fontSize = 15.sp, maxLines = 1, modifier = Modifier.padding(start = 12.dp))
             }
         }
+    }
+
+    @Composable
+    private fun Keys(keys: List<Key>, named: Boolean) {
+        val cs = MiuixTheme.colorScheme
+        keys.forEach { k ->
+            if (named && k.named) Pill(k.label, k.icon, k.bg ?: cs.secondaryContainer, k.fg ?: cs.primary, k.onClick)
+            else Circle(k.icon, k.label, k.bg ?: cs.secondaryContainer, k.fg ?: cs.onSurface, onClick = k.onClick)
+        }
+    }
+
+    /** The page's app goes to the phone's own screen; this page closes behind it. */
+    private fun toMain() {
+        val session = BackgroundOperation.state.value.ownerSessionId ?: return
+        Thread {
+            val (ok, msg) = runCatching { VScreenHandoff.userToMain(applicationContext, session) }.getOrElse { false to (it.message ?: tr(S.fullscreen_activity_failed)) }
+            toast(msg); if (ok) runOnUiThread { back() }
+        }.start()
     }
 
     private fun androidx.compose.ui.input.pointer.PointerInputScope.map(p: Offset, w: Float, h: Float): Pair<Int, Int>? {
@@ -640,25 +670,32 @@ class FullscreenActivity : PageActivity() {
     }
 }
 
+/** The height of the bars above and below the picture, and of a button in them. */
+private val BAR = 60.dp
+private val KEY = 44.dp
+
+/** Something the page's bars offer. [named]: its label is shown where there is room. */
+private class Key(val icon: ImageVector, val label: String, val bg: Color? = null, val fg: Color? = null, val named: Boolean = false, val onClick: () -> Unit)
+
 @Composable
 private fun Circle(icon: ImageVector, desc: String, bg: Color, tint: Color = Color.White, borderColor: Color = Color.Transparent, onClick: () -> Unit) {
     Box(
-        Modifier.size(37.dp).clip(CircleShape).background(bg)
+        Modifier.size(KEY).clip(CircleShape).background(bg)
             .then(if (borderColor != Color.Transparent) Modifier.border(1.dp, borderColor, CircleShape) else Modifier)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, desc, tint = tint, modifier = Modifier.size(19.dp))
+        Icon(icon, desc, tint = tint, modifier = Modifier.size(21.dp))
     }
 }
 
 @Composable
 private fun Pill(label: String, icon: ImageVector, bg: Color, fg: Color, onClick: () -> Unit) {
-    Row(Modifier.height(37.dp).clip(RoundedCornerShape(19.dp)).background(bg).clickable(onClick = onClick).padding(horizontal = 10.dp),
+    Row(Modifier.height(KEY).clip(CircleShape).background(bg).clickable(onClick = onClick).padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = fg, modifier = Modifier.size(16.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(label, color = fg, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+        Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
 

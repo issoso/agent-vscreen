@@ -11,6 +11,7 @@ import com.kilon.agentvscreen.host.quiet
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
@@ -20,7 +21,7 @@ import kotlin.math.sqrt
  * that can show them they came through. What is not the user speaking goes out as silence ([LiveSpeech]): the vendor's
  * model takes a noisy room for someone who has not finished.
  */
-class LiveVoice internal constructor(private val told: Told, private val model: () -> LiveSpeech.Model? = { Silero.load() }, private val open: () -> Mic? = ::phoneMic) : AutoCloseable {
+class LiveVoice internal constructor(private val told: Told, private val model: () -> LiveSpeech.Model? = { if (LivePrefs.ear.value.onlyUser) Silero.load() else null }, private val open: () -> Mic? = ::phoneMic) : AutoCloseable {
     /** A microphone that records from when it is made. */
     internal interface Mic : AutoCloseable {
         /** Fills [into], waiting for it; false: it is gone. */
@@ -84,7 +85,7 @@ class LiveVoice internal constructor(private val told: Told, private val model: 
     private val sentAsSilence = java.util.concurrent.atomic.AtomicInteger()
     private val loud = Loudness()
     /** For the log: how it is told that the user speaks, how much was kept from the model, and whether the microphone hears them well. */
-    internal val facts get() = "${speech?.let { "speech model, ${it.fainter * 32 / 1000} s of fainter voices" } ?: "loudness"}, ${sentAsSilence.get() / 100} s of the room sent as silence, $loud"
+    internal val facts get() = "${speech?.let { "speech model, ${it.fainter * 32 / 1000} s of fainter voices" } ?: "loudness"}, ${sentAsSilence.get() / 100} s of the room sent as silence, $loud, microphone for ${if (LivePrefs.ear.value.dictation) "dictation" else "calls"}"
 
     /** Whether the user is recorded. What they said before it was switched off is still sent. */
     fun record(want: Boolean) {
@@ -234,13 +235,13 @@ class LiveVoice internal constructor(private val told: Told, private val model: 
         Live.sound.model = 0f
     }
 
-    /** How loud the user and the room are on average. */
+    /** How loud the user and the room are on average: of the sound, not of its decibels, or the pauses between words would decide. */
     private class Loudness {
         private val sum = DoubleArray(2)
         private val n = IntArray(2)
-        @Synchronized fun add(user: Boolean, db: Double) { val i = if (user) 0 else 1; sum[i] += db; n[i]++ }
+        @Synchronized fun add(user: Boolean, db: Double) { val i = if (user) 0 else 1; sum[i] += 10.0.pow(db / 10); n[i]++ }
         @Synchronized override fun toString() = "user ${of(0)} dB, room ${of(1)} dB"
-        private fun of(i: Int) = if (n[i] == 0) "-" else "${(sum[i] / n[i]).toInt()}"
+        private fun of(i: Int) = if (n[i] == 0) "-" else "${(10 * log10(maxOf(sum[i] / n[i], 1e-12))).toInt()}"
     }
 
     /** Speech, told from the room by how loud it is. The room is what the pauses sound like. */
@@ -286,7 +287,7 @@ class LiveSound {
 @SuppressLint("MissingPermission") // the page asks for it before anyone is recorded
 private fun phoneMic(): LiveVoice.Mic? {
     val least = AudioRecord.getMinBufferSize(LiveVoice.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-    val r = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, LiveVoice.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(least * 2, LiveVoice.RATE / 5 * 2))
+    val r = AudioRecord(if (LivePrefs.ear.value.dictation) MediaRecorder.AudioSource.VOICE_RECOGNITION else MediaRecorder.AudioSource.VOICE_COMMUNICATION, LiveVoice.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(least * 2, LiveVoice.RATE / 5 * 2))
     // The model answers through the loudspeaker (or headset), not the earpiece. The phone's own canceller only knows the
     // call path; WebRTC's takes the voice out, and two of them in a row spoil each other's work.
     val effects = listOfNotNull(

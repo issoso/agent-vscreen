@@ -87,7 +87,7 @@ internal class LiveSpeech(private val voice: Model) {
     private fun close() { open = false; up = 0; down = 0 }
 
     internal fun judge(p: Float, db: Double) {
-        level += (db - level) * if (db > level) 0.5 else 0.12
+        level = if (db > level) db else level + (db - level) * 0.12 // a word is as loud as it begins, and fades slowly
         val near = level > user - FAR_DB && level > FAINT_DB
         if (p >= ON && level > user) user += (level - user) * 0.3
         if (p >= ON && !near) fainter++

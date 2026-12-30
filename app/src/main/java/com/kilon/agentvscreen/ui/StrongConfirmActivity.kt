@@ -43,7 +43,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -245,8 +244,8 @@ class StrongConfirmActivity : ComponentActivity() {
         bar.addView(confirm, LinearLayout.LayoutParams(0, btnH, 1.35f))
         // Observe insets on root (returning them unconsumed) so ComposeView never starves the native bar.
         ViewCompat.setOnApplyWindowInsetsListener(root) { _, insets ->
-            val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
-            bar.setPadding(padH, (8f * density).toInt(), padH, padBBase + nav.bottom)
+            val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars() or WindowInsetsCompat.Type.displayCutout())
+            bar.setPadding(padH + nav.left, (8f * density).toInt(), padH + nav.right, padBBase + nav.bottom)
             insets
         }
         root.addView(
@@ -393,7 +392,7 @@ class StrongConfirmActivity : ComponentActivity() {
             Modifier
                 .fillMaxSize()
                 .background(cs.surface)
-                .statusBarsPadding()
+                .clearOfTop()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 16.dp),
         ) {

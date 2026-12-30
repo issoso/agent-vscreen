@@ -221,6 +221,10 @@ class LiveShotTest {
             shoot("live-voice-while-acting", session(working.copy(talk = Live.Talk.USER, acting = true, lines = listOf(spoken, Live.Line(Live.Who.TASK, "打开 Telegram，找到上周收到的合同并告诉我签字日期", "task-1"), did(Live.Deed.OPEN to 1, Live.Deed.TAP to 5, Live.Deed.SWIPE to 2),
                 spoken.copy(id = "voice-2", open = true), did(Live.Deed.TAP to 2, Live.Deed.TYPE to 1)))))
             Live.sound.user = 0f
+            val straight = phone.value
+            phone.value = straight.copy(screenWidth = 2800, screenHeight = 1264)
+            shoot("live-session-turned", session(working.copy(talk = Live.Talk.USER, lines = listOf(hear("位置尚未确认。"), spoken, Live.Line(Live.Who.TASK, "重新打开游戏", "task-1"), did(Live.Deed.TAP to 2, Live.Deed.TYPE to 1)))))
+            phone.value = straight
             shoot("live-voice-thinking", session(working.copy(phase = Live.Phase.READY, talk = Live.Talk.PENDING, lines = listOf(spoken))))
             Live.sound.model = 0.8f
             shoot("live-voice-answers", session(working.copy(phase = Live.Phase.READY, talk = Live.Talk.MODEL, lines = listOf(spoken, hear("还剩 154.23 GB")))))
@@ -443,7 +447,7 @@ class WithUserShotTest {
             for (night in listOf(false, true)) {
                 if (night) org.robolectric.RuntimeEnvironment.setQualifiers("+night")
                 val f = Robolectric.buildActivity(FullscreenActivity::class.java).setup().visible().get()
-                shoot(f, "full" + if (night) "-dark" else "")
+                bars(f); shoot(f, "full" + if (night) "-dark" else "")
                 val a = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup().get()
                 a.setContent { AvsTheme { CompositionLocalProvider(LocalHost provides java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(AppHost::class.java)) { _, _, _ -> null } as AppHost) {
                     androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize().background(top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface).padding(12.dp)) {
@@ -453,6 +457,44 @@ class WithUserShotTest {
                 shoot(a, "home" + if (night) "-dark" else "")
             }
         } finally { com.kilon.agentvscreen.core.BackgroundOperation.updateStateForTest { old } }
+    }
+
+    /** A phone with a status bar of 40 dp, a camera in it, and a gesture bar; also while they are hidden. */
+    private fun bars(a: android.app.Activity, turned: Boolean = false) {
+        val d = a.resources.displayMetrics.density
+        fun of(l: Int, t: Int, b: Int) = androidx.core.graphics.Insets.of((l * d).toInt(), (t * d).toInt(), 0, (b * d).toInt())
+        val t = androidx.core.view.WindowInsetsCompat.Type.statusBars(); val n = androidx.core.view.WindowInsetsCompat.Type.navigationBars(); val c = androidx.core.view.WindowInsetsCompat.Type.displayCutout()
+        val i = androidx.core.view.WindowInsetsCompat.Builder().setInsets(t, androidx.core.graphics.Insets.NONE).setInsetsIgnoringVisibility(t, of(0, if (turned) 24 else 40, 0))
+            .setInsets(n, androidx.core.graphics.Insets.NONE).setInsetsIgnoringVisibility(n, of(0, 0, 20)).setInsets(c, if (turned) of(40, 0, 0) else of(0, 40, 0)).build()
+        androidx.core.view.ViewCompat.dispatchApplyWindowInsets(a.window.decorView, i)
+    }
+
+    /** Every moment of the page full screen: running, stopped, held by the user, and turned. */
+    @Test fun controls() {
+        val bg = com.kilon.agentvscreen.core.BackgroundOperation
+        val old = bg.state.value
+        own.clear(app, "test")
+        val free = base.copy(ownerSessionId = "default")
+        try {
+            for ((name, st) in listOf("acting" to free.copy(operating = true), "idle" to free, "stopped" to free.copy(userStopped = true), "held" to free.copy(takeoverSessionId = "default"),
+                "held-wide" to free.copy(takeoverSessionId = "default", screenWidth = 2340, screenHeight = 1080))) {
+                val turned = name.endsWith("wide")
+                org.robolectric.RuntimeEnvironment.setQualifiers(if (turned) "zh-rCN-w800dp-h361dp-land-notnight-xhdpi" else "zh-rCN-w361dp-h800dp-port-notnight-xhdpi")
+                bg.updateStateForTest { st }
+                val f = Robolectric.buildActivity(FullscreenActivity::class.java).setup().visible().get()
+                bars(f, turned); shoot(f, "keys-$name")
+                if (name.startsWith("held")) { more(f); shoot(f, "keys-$name-more") }
+            }
+        } finally { bg.updateStateForTest { old } }
+    }
+    private fun more(a: android.app.Activity) {
+        val v = a.window.decorView; val d = a.resources.displayMetrics.density
+        // The one button at the top right: 20 dp from the side, in the middle of a bar of 60 dp under the camera.
+        val x = v.width - 42 * d; val y = (if (v.width > v.height) 24 else 40) * d + 30 * d
+        for (act in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val e = android.view.MotionEvent.obtain(android.os.SystemClock.uptimeMillis(), android.os.SystemClock.uptimeMillis(), act, x, y, 0); v.dispatchTouchEvent(e); e.recycle()
+            ShadowLooper.idleMainLooper(40, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }
     }
 
     /** The picture under it may be the page the app has left: it is covered, not shown beside the words. */

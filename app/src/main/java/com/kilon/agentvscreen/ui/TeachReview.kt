@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -104,7 +103,7 @@ internal fun ReviewPane(
         )
     }
 
-    Column(Modifier.fillMaxSize().background(cs.surface).statusBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(cs.surface).clearOfTop().imePadding()) {
         PureTopBar(
             title = tr(S.teach_review_save_this_routine),
             subtitle = "$appLabel · ${steps(r.lines.size)}",

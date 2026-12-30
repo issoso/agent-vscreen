@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -44,7 +43,6 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.runtime.Composable
@@ -136,7 +134,7 @@ internal fun SessionView(live: Live.State, bottom: Dp, onOptions: () -> Unit, tr
     LaunchedEffect(up) { if (up && !was && live.voice) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM); was = up }
     val ime = with(LocalDensity.current) { WindowInsets.ime.getBottom(this).toDp() }
     val ratio = if (s.screenHeight > 0) s.screenWidth.toFloat() / s.screenHeight else 0.4514f
-    BoxWithConstraints(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface).statusBarsPadding().padding(bottom = maxOf(bottom, ime + 8.dp))) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface).clearOfTop().padding(bottom = maxOf(bottom, ime + 8.dp))) {
         val wide = maxWidth >= 600.dp
         val staged = live.on || picture != null || s.displayId != null && s.ownerSessionId == Live.SESSION
         val stage = @Composable { m: Modifier -> Stage(live, s, ratio, m, picture) }
@@ -156,9 +154,11 @@ internal fun SessionView(live: Live.State, bottom: Dp, onOptions: () -> Unit, tr
             }
         } else Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             StatusLine(live, onOptions)
-            stage(Modifier.weight(1f))
+            // An upright screen gets the height, a turned one needs little of it: the rest belongs to what is said.
+            val upright = ratio < 1f
+            stage(if (upright) Modifier.weight(1f) else Modifier)
             Questions()
-            Talk(live, Modifier.fillMaxWidth().padding(top = 10.dp).heightIn(max = if (ime > 0.dp) 84.dp else 148.dp))
+            Talk(live, Modifier.fillMaxWidth().padding(top = 10.dp).then(if (upright) Modifier.heightIn(max = if (ime > 0.dp) 84.dp else 148.dp) else Modifier.weight(1f)))
             trouble?.invoke()
             Dock(live)
         }
@@ -268,7 +268,7 @@ internal fun Talk(live: Live.State, modifier: Modifier) {
     val scroll = rememberScrollState()
     LaunchedEffect(live.lines, scroll.maxValue) { scroll.animateScrollTo(scroll.maxValue) }
     Column(modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        live.lines.forEach { Bubble(it) }
+        Lines(live.lines)
         if (live.talk == Live.Talk.PENDING) Pondering(MiuixTheme.colorScheme.primary,
             Modifier.clip(RoundedCornerShape(18.dp, 18.dp, 18.dp, 5.dp)).background(MiuixTheme.colorScheme.surfaceContainer).padding(horizontal = 14.dp, vertical = 9.dp))
     }
@@ -279,26 +279,27 @@ internal fun deeds(all: Map<Live.Deed, Int>): String = Live.Deed.entries.mapNotN
     all[d]?.let { n -> tr(when (d) { Live.Deed.TAP -> S.live_did_tap; Live.Deed.SWIPE -> S.live_did_swipe; Live.Deed.TYPE -> S.live_did_type; Live.Deed.KEY -> S.live_did_key; Live.Deed.OPEN -> S.live_did_open }, n) }
 }.joinToString(" · ")
 
+/** What was said and done. What the model understood stands with the speech it was made of: one thing the user said. */
 @Composable
-internal fun Bubble(l: Live.Line) {
+internal fun Lines(lines: List<Live.Line>) = lines.forEachIndexed { i, l ->
+    if (l.who != Live.Who.TASK || lines.getOrNull(i - 1)?.spoken != true) Bubble(l, lines.getOrNull(i + 1)?.takeIf { l.spoken && it.who == Live.Who.TASK }?.text)
+}
+
+/** [words]: what [l], something said aloud, was understood as. */
+@Composable
+private fun Bubble(l: Live.Line, words: String? = null) {
     val c = MiuixTheme.colorScheme
     when (l.who) {
-        Live.Who.USER -> Box(Modifier.fillMaxWidth().padding(start = 48.dp), contentAlignment = Alignment.CenterEnd) {
+        Live.Who.USER, Live.Who.TASK -> Box(Modifier.fillMaxWidth().padding(start = 48.dp), contentAlignment = Alignment.CenterEnd) {
             Column(Modifier.clip(RoundedCornerShape(18.dp, 18.dp, 5.dp, 18.dp)).background(c.primary).padding(horizontal = 14.dp, vertical = 9.dp)) {
                 l.by?.let { Text(it, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = c.onPrimary.copy(alpha = 0.7f)) }
-                if (l.spoken) Said(l, c.onPrimary) else Text(l.text, fontSize = 15.sp, lineHeight = 21.sp, color = c.onPrimary)
+                if (l.spoken) Said(l, if (words == null) c.onPrimary else c.onPrimary.copy(alpha = 0.7f))
+                (if (l.spoken) words else l.text)?.let { Text(it, fontSize = 15.sp, lineHeight = 21.sp, color = c.onPrimary, modifier = Modifier.padding(top = if (l.spoken) 5.dp else 0.dp)) }
             }
         }
         Live.Who.MODEL -> Box(Modifier.fillMaxWidth().padding(end = 48.dp)) {
             Text(if (l.open) l.text + " ▍" else l.text, fontSize = 15.sp, lineHeight = 21.sp, color = c.onSurface,
                 modifier = Modifier.clip(RoundedCornerShape(18.dp, 18.dp, 18.dp, 5.dp)).background(c.surfaceContainer).padding(horizontal = 14.dp, vertical = 9.dp))
-        }
-        Live.Who.TASK -> Box(Modifier.fillMaxWidth().padding(end = 48.dp)) {
-            val shape = RoundedCornerShape(18.dp, 18.dp, 18.dp, 5.dp)
-            Row(Modifier.clip(shape).border(1.dp, c.primary.copy(alpha = 0.35f), shape).padding(start = 11.dp, end = 14.dp, top = 9.dp, bottom = 9.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Icon(Icons.Outlined.Hearing, tr(S.live_understood), tint = c.primary, modifier = Modifier.padding(top = 2.dp).size(17.dp))
-                Text(l.text, fontSize = 15.sp, lineHeight = 21.sp, color = c.onSurface)
-            }
         }
         Live.Who.NOTE -> Text(l.text, fontSize = 13.sp, lineHeight = 18.sp, color = Palette.stopped, modifier = Modifier.padding(horizontal = 6.dp))
         Live.Who.DEED -> Row(Modifier.padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
