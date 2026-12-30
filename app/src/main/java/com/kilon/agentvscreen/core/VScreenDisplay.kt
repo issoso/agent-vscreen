@@ -878,6 +878,14 @@ class VScreenDisplay private constructor(
     fun previewFrame(): Bitmap? = previewBitmap
 
     /**
+     * The one colour of the newest picture, when that is all it is; null = there is something on it. [previewFrame] keeps the
+     * last picture with something on it: an app that leaves is followed by an empty frame, and a viewer that drew it at once
+     * was a white window for the moment it takes to find out where the app went.
+     */
+    @Volatile internal var previewFlat: Int? = null
+        private set
+
+    /**
      * No app has been on this screen since [sinceMs] (elapsed realtime). An app that is moved away often leaves no new
      * frame behind, and its last page went on being shown and read as if it were there. Newer pictures are kept.
      */
@@ -889,8 +897,7 @@ class VScreenDisplay private constructor(
             val v = _frameVersion.value + 1
             latestRecord = cur.copy(bitmap = empty, version = v, capturedAtMs = SystemClock.elapsedRealtime())
             latestAllZero = false
-            // The viewers go by the whole picture until the pump draws them one of their own again.
-            previewBitmap = null
+            previewFlat = android.graphics.Color.WHITE
             _frameVersion.value = v
         }
         _previewVersion.value += 1
@@ -910,10 +917,30 @@ class VScreenDisplay private constructor(
         }
     }
 
+    /** [src]'s top-left [sw]×[sh] is all one colour (see [VScreenActivity.uniform]): which one, else null. */
+    private fun flatColor(src: Bitmap, sw: Int, sh: Int): Int? {
+        var lo = 255; var hi = 0; var c = 0
+        for (j in 0 until 24) for (i in 0 until 24) {
+            c = src.getPixel((sw - 1) * i / 23, (sh - 1) * j / 23)
+            // Nothing drawn at all reads as white, as it is shown.
+            if (c ushr 24 == 0) c = android.graphics.Color.WHITE
+            val l = VScreenActivity.lum(c)
+            if (l < lo) lo = l; if (l > hi) hi = l
+            if (hi - lo > 12) return null
+        }
+        return c or (0xff shl 24)
+    }
+
     /** Pump thread only: [src]'s top-left [sw]×[sh], turned by [turn], scaled to the viewer's size. */
     private fun paintPreview(src: Bitmap, sw: Int, sh: Int, turn: Int) {
         val want = previewLongSide
         if (want <= 0 || sw <= 0 || sh <= 0 || src.isRecycled) return
+        previewFlat = flatColor(src, sw, sh)
+        if (previewFlat != null && previewBitmap != null) {
+            lastPreviewMs = SystemClock.elapsedRealtime()
+            _previewVersion.value = _previewVersion.value + 1
+            return
+        }
         val k = minOf(1f, want.toFloat() / maxOf(sw, sh))
         val turned = turn % 180 != 0
         val ow = ((if (turned) sh else sw) * k).toInt().coerceAtLeast(2)

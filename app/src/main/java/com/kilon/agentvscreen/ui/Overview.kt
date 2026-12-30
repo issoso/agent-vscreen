@@ -55,6 +55,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.PlayArrow
@@ -195,7 +196,7 @@ fun OverviewTab(bottom: Dp) {
     MiuixPage(title, back = false, bottom = bottom, lead = { folded -> StatusPill(eyebrow, mode, home, folded) }, marqueeTitle = home == Home.ACTING, actions = {
         IconButton(onClick = { shield = true }, modifier = Modifier.padding(end = 12.dp)) { Icon(Icons.Filled.PowerSettingsNew, tr(S.overview_service)) }
     }) {
-        NeedsGroup()
+        NeedsGroup(staged = home == Home.ACTING)
         UpdateRow()
         val stage = @Composable { m: Modifier ->
             AnimatedContent(home, modifier = m, transitionSpec = { fadeIn(tween(260)) togetherWith fadeOut(tween(200)) }, label = "stage") { h ->
@@ -244,7 +245,7 @@ fun OverviewTab(bottom: Dp) {
  * landscape screen gets the card's full width with the words under it instead of a sliver beside them.
  */
 @Composable
-private fun Stage(s: BackgroundOperation.State, mode: Mode, last: TaskLog.Card?, off: Boolean = false, onDemand: Boolean = false, with: WithUser? = null, power: () -> Unit = {}) {
+internal fun Stage(s: BackgroundOperation.State, mode: Mode, last: TaskLog.Card?, off: Boolean = false, onDemand: Boolean = false, with: WithUser? = null, power: () -> Unit = {}) {
     val ctx = LocalContext.current
     val live = s.displayId != null && !s.idle
     val ratio = if (s.screenHeight > 0) s.screenWidth.toFloat() / s.screenHeight else 0.45f
@@ -253,7 +254,9 @@ private fun Stage(s: BackgroundOperation.State, mode: Mode, last: TaskLog.Card?,
     val open = { Surface.openLive(appCtx) }
     val picture = @Composable { m: Modifier ->
         Box(m.aspectRatio(ratio).glowBorder(if (live) mode else Mode.IDLE, 16.dp, pad = 5.dp).clickable(enabled = s.displayId != null) { open() }) {
-            if (with != null) WithUserCover(with, 0.8f, Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)), brief = true)
+            val empty by com.kilon.agentvscreen.core.VScreenOwnership.empty.collectAsState()
+            if (with != null) WithUserCover(with, 1.35f, Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)), brief = true, named = false)
+            else if (s.displayId != null && empty) EmptyScreenCover(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)))
             else if (s.displayId != null) ScreenThumb(s.ownerSessionId ?: "default", Modifier.fillMaxSize(), 16.dp)
             else TaskFrame(last?.frames?.lastOrNull(), Modifier.fillMaxSize(), 16.dp)
             if (!live) Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.35f)))
@@ -285,6 +288,7 @@ private fun StageWords(s: BackgroundOperation.State, mode: Mode, last: TaskLog.C
     val c = MiuixTheme.colorScheme
     val serviceAlive by HostService.alive.collectWhileVisible()
     val statusLine = when {
+        live && with != null -> with.app
         live -> (app ?: tr(S.overview_screen)) + " · ${s.screenWidth}×${s.screenHeight}"
         s.displayId != null && s.powerSaving -> tr(S.overview_background_screen_paused_power_saving)
         off -> tr(S.overview_service_off)
@@ -292,13 +296,13 @@ private fun StageWords(s: BackgroundOperation.State, mode: Mode, last: TaskLog.C
         else -> tr(S.overview_standby)
     }
     val mainLine = when {
-        live -> if (with != null) Palette.word(mode) else humanAction(LocalContext.current, s.action ?: Palette.word(mode))
+        live -> if (with != null) tr(S.with_user_on_your_main_screen) else humanAction(LocalContext.current, s.action ?: Palette.word(mode))
         off -> tr(S.overview_the_service_is_off_agents)
         onDemand && !serviceAlive -> tr(S.overview_on_demand_ready_to_open)
         else -> tr(S.overview_standby_created_when_an_agent)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (live && icon != null) { AppBadge(icon, 22.dp); Spacer(Modifier.width(8.dp)) }
+        if (live && (with?.icon ?: icon) != null) { AppBadge(with?.icon ?: icon, 22.dp); Spacer(Modifier.width(8.dp)) }
         Text(statusLine, fontSize = 13.sp, color = c.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     AnimatedContent(mainLine,
@@ -338,11 +342,15 @@ private fun StageActions(s: BackgroundOperation.State, live: Boolean, open: () -
     ActionRow(if (off) listOf(StageAction(Icons.Filled.PowerSettingsNew, tr(S.overview_turn_on), c.primary, onClick = power)) else buildList {
         // 1.4.2: the user opens an app on the screen themselves (no agent needed) when nothing runs on it.
         if (!live) add(StageAction(Icons.Filled.Apps, tr(S.overview_open_app), c.primary) { picking = true })
-        if (live && with == null) add(StageAction(Icons.Filled.PanTool, tr(S.fullscreen_activity_take_over), c.primary, enabled = !s.userStopped) {
+        // The app is on the main screen: there is nothing here to take over, and this card is where it is handed back.
+        if (live && with != null) {
+            add(StageAction(with.mark, with.handBack, Palette.takeover, enabled = !with.busy) { giveBack(ctx, "home") })
+            add(StageAction(Icons.AutoMirrored.Filled.OpenInNew, tr(S.overview_open), c.primary) { openOnMain(ctx, with) })
+        } else if (live) add(StageAction(Icons.Filled.PanTool, tr(S.fullscreen_activity_take_over), c.primary, enabled = !s.userStopped) {
             s.ownerSessionId?.let { BackgroundOperation.beginTakeover(it) }; open()
         })
-        if (s.userStopped) add(StageAction(Icons.Filled.PlayArrow, tr(S.overview_resume_agent), c.primary) { BackgroundOperation.userResume() })
-        else if (live) add(StageAction(Icons.Filled.Stop, tr(S.connect_stop), Palette.stopped) { BackgroundOperation.userStop() })
+        if (s.userStopped) { if (with == null) add(StageAction(Icons.Filled.PlayArrow, tr(S.overview_resume_agent), c.primary) { BackgroundOperation.userResume() }) }
+        else if (live && with == null) add(StageAction(Icons.Filled.Stop, tr(S.connect_stop), Palette.stopped) { BackgroundOperation.userStop() })
         if (s.displayId != null && !live) add(StageAction(Icons.Filled.Fullscreen, tr(S.overview_view), c.primary, onClick = open))
         if (s.displayId != null) add(StageAction(Icons.Filled.Close, tr(S.overview_release), c.onSurfaceVariantSummary) {
             Thread({
@@ -559,7 +567,7 @@ private fun FirstUse(setupLeft: Boolean) {
  * notification opens this page (host.Needs). Each item names the agent it is for and offers the one tap that ends it.
  */
 @Composable
-private fun NeedsGroup() {
+private fun NeedsGroup(staged: Boolean) {
     val ctx = LocalContext.current
     val host = LocalHost.current
     val asks = pendingAsks()
@@ -568,9 +576,9 @@ private fun NeedsGroup() {
     val review = (lessonNow as? com.kilon.agentvscreen.cmd.Lesson.Review)?.result
     var sureDiscard by remember(review) { mutableStateOf(false) }
     val givenAll by com.kilon.agentvscreen.core.VScreenOwnership.given.collectAsState()
-    // An app of the user's own screen keeps nobody waiting.
-    val given = givenAll.values.filter { !com.kilon.agentvscreen.core.ManualScreen.isManual(it.session) }.sortedBy { it.at }
     val s by BackgroundOperation.state.collectAsState()
+    // An app of the user's own screen keeps nobody waiting, and the one the stage is about is handed back there.
+    val given = givenAll.values.filter { !com.kilon.agentvscreen.core.ManualScreen.isManual(it.session) && !(staged && it.session == s.ownerSessionId && !it.agentMovedOn) }.sortedBy { it.at }
     val refused by com.kilon.agentvscreen.host.Needs.waiting.collectAsState()
     var tick by remember { mutableIntStateOf(0) }
     ObserveUiUpdates(enabled = refused.isNotEmpty(), fallbackMs = 5_000L) { tick++ }

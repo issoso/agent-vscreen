@@ -123,6 +123,31 @@ class GivenAppsTest {
         assertTrue(d.latestFrame() === dialog)
     }
 
+    /** An app that leaves is followed by an empty frame: drawn at once, the floating window went white until the app was found. */
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun theLastPictureStaysUntilItIsKnownWhereTheAppWent() = withTestDisplay("s") { d ->
+        VScreenDisplay::class.java.getDeclaredField("previewLongSide").apply { isAccessible = true }.set(d, 96)
+        val paint = VScreenDisplay::class.java.getDeclaredMethod("paintPreview", android.graphics.Bitmap::class.java, Int::class.java, Int::class.java, Int::class.java).apply { isAccessible = true }
+        val full = android.graphics.Bitmap.createBitmap(d.width, d.height, android.graphics.Bitmap.Config.ARGB_8888)
+        paint.invoke(d, full, d.width, d.height, 0)
+        assertNotNull("with nothing before it, it is what there is", d.previewFrame())
+        full.eraseColor(0xff336699.toInt()); android.graphics.Canvas(full).drawRect(0f, 0f, d.width / 2f, d.height.toFloat(), android.graphics.Paint().apply { color = -1 })
+        paint.invoke(d, full, d.width, d.height, 0)
+        val page = d.previewFrame()!!; val told = d.previewVersion.value
+        assertNull(d.previewFlat); assertEquals(0xff336699.toInt(), page.getPixel(page.width - 2, page.height / 2))
+        full.eraseColor(0)
+        repeat(4) { paint.invoke(d, full, d.width, d.height, 0) }
+        assertTrue(d.previewFrame() === page); assertEquals(0xff336699.toInt(), page.getPixel(page.width - 2, page.height / 2))
+        assertEquals("nothing drawn is shown as white", -1, d.previewFlat); assertTrue("the viewer hears of it", d.previewVersion.value > told)
+    }
+
+    @Test fun aScreenWhoseAppLeftIsEmptyUntilTheNextOne() = withTestDisplay("s") {
+        look(); assertEquals("none was there yet", false, VScreenOwnership.empty.value)
+        ours = listOf(task(9, "example.shop/.Main")); look(); assertEquals(false, VScreenOwnership.empty.value)
+        ours = emptyList(); look(); assertEquals(true, VScreenOwnership.empty.value)
+        ours = listOf(task(10, "example.notes/.Main")); look(); assertEquals(false, VScreenOwnership.empty.value)
+    }
+
     @Test fun aCopyTheUserAgreedToIsTheAgents() = taken {
         assertTrue("not without asking", Guard.check(Guard.Act.OPEN, "example.shop", "s") is Guard.Verdict.Deny)
         VScreenOwnership.agentLaunched("s", "example.shop")

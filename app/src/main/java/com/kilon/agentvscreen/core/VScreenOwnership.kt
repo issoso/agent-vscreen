@@ -217,7 +217,7 @@ object VScreenOwnership {
         if (had.isEmpty() && lastOnScreen.isEmpty()) return
         _given.value = emptyMap()
         missing.clear()
-        synchronized(this) { lastOnScreen = emptyMap(); emptySince = 0L }
+        synchronized(this) { lastOnScreen = emptyMap(); emptySince = 0L; _empty.value = false }
         synchronized(bothSaid) { bothSaid.clear() }
         val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
         for (g in had.values) runCatching { nm?.cancel(nudgeId(g.pkg)) }
@@ -249,6 +249,12 @@ object VScreenOwnership {
     private var lastFront: String? = null
     /** Since when no app has been on our screen (elapsed realtime; 0 = there is one, or there never was). */
     private var emptySince = 0L
+    private val _empty = MutableStateFlow(false)
+    /** The background screen is up and the last app on it has left. */
+    val empty: StateFlow<Boolean> = _empty.asStateFlow()
+
+    /** The picture has just gone blank: find out now, not at the next round, whether its app left and where to. Not on the main thread. */
+    internal fun lookNow() { BackgroundOperation.appContext?.let { c -> runCatching { tick(c) } } }
 
     /**
      * One look at both screens. Every "an app of ours is on the main screen now" goes through here, once:
@@ -305,6 +311,7 @@ object VScreenOwnership {
             if (emptySince == 0L && lastOnScreen.isNotEmpty()) emptySince = readAt
             if (emptySince > 0L) BackgroundOperation.currentDisplay()?.takeIf { it.displayId == vs }?.cleared(emptySince)
         }
+        _empty.value = emptySince > 0L
         lastOnScreen = onScreen
         lastMain = mainIds
         lastFront = front?.pkg

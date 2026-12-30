@@ -17,7 +17,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -30,12 +29,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kilon.agentvscreen.core.BackgroundOperation
-import com.kilon.agentvscreen.core.VScreenShell
+import com.kilon.agentvscreen.core.VScreenOwnership
 import com.kilon.agentvscreen.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 
 /** [vscreen] The live picture of the background screen (floating window and full screen). [subtitles]: with what a realtime model says over it. */
 @Composable
@@ -83,24 +81,17 @@ fun VScreenLiveFrame(sessionId: String, modifier: Modifier = Modifier, subtitles
         val version = display.frameVersion.collectAsState().value
         remember(display, version) { display.latestFrame() }
     }
-    // Blank is a label, not a render decision. Limit scans of the full-size bitmap independently of the viewer.
-    val blank by produceState(false, display) {
-        var checked = -1L
-        display.frameVersion.collect {
-            val sample = display.latestWithVersion()
-            if (sample != null && sample.second != checked) {
-                checked = sample.second
-                value = withContext(Dispatchers.Default) { isBlank(sample.first) }
-                delay(350)
-            }
-        }
+    // A blank picture: the app has left, or shows nothing yet. The last picture stays until it is known which.
+    val flat = remember(display, shown) { display.previewFlat }
+    val empty by VScreenOwnership.empty.collectAsState()
+    var blankFor by remember(display) { mutableStateOf(false) }
+    LaunchedEffect(display, flat != null) {
+        blankFor = false
+        if (flat == null) return@LaunchedEffect
+        withContext(Dispatchers.IO) { VScreenOwnership.lookNow() }
+        delay(500)
+        blankFor = true
     }
-    // v40: a blank frame with no app on the screen is the normal idle state, not a capture problem.
-    val noApp = produceState(false, blank, display) {
-        value = blank && withContext(Dispatchers.IO) {
-            runCatching { VScreenShell.topActivity(display.displayId) == null }.getOrDefault(false)
-        }
-    }.value
 
     Box(
         modifier
@@ -109,42 +100,27 @@ fun VScreenLiveFrame(sessionId: String, modifier: Modifier = Modifier, subtitles
         contentAlignment = Alignment.Center,
     ) {
         if (frame != null && !frame.isRecycled) {
-            // Always draw the real frame (a white loading page with a little text is content, and
-            // a coarse sample used to replace it with "blank"); only label a truly flat frame.
+            // A white loading page with a little text is content and is drawn; only a truly flat one is held back and labelled.
             Image(
                 bitmap = frame.asImageBitmap(),
                 contentDescription = null,
                 contentScale = ContentScale.FillBounds,
                 modifier = Modifier.fillMaxSize(),
             )
-            if (blank) Text(
-                if (noApp) tr(S.live_frame_no_app_is_running_on)
-                else tr(S.live_frame_the_background_screen_is_blank),
-                fontSize = 9.sp, color = Color.Gray,
-                modifier = Modifier.align(Alignment.BottomCenter).background(Color(0xCCFFFFFF)).padding(horizontal = 6.dp, vertical = 2.dp),
-            )
+            if (flat != null && blankFor) Box(Modifier.fillMaxSize().background(Color(flat)), contentAlignment = Alignment.BottomCenter) {
+                Text(
+                    tr(S.live_frame_the_background_screen_is_blank),
+                    fontSize = 9.sp, color = Color.Gray,
+                    modifier = Modifier.background(Color(0xCCFFFFFF)).padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+            }
         } else {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                 Text(tr(S.live_frame_loading), fontSize = 9.sp, color = Color.Gray)
             }
         }
+        androidx.compose.animation.AnimatedVisibility(empty, enter = androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.fadeOut()) { EmptyScreenCover(Modifier.fillMaxSize()) }
         if (com.kilon.agentvscreen.live.Live.isLive(sessionId)) LiveLayer(subtitles)
     }
 }
-
-/** True when a 47x47 sample of the frame is all (almost) the same colour. */
-private fun isBlank(b: android.graphics.Bitmap): Boolean = runCatching {
-    val first = b.getPixel(b.width / 2, b.height / 2)
-    val row = IntArray(b.width)
-    for (j in 1..47) {
-        b.getPixels(row, 0, b.width, 0, b.height * j / 48, b.width, 1)
-        for (i in 1..47) {
-            val c = row[b.width * i / 48]
-            val d = abs(((c shr 16) and 0xff) - ((first shr 16) and 0xff)) +
-                abs(((c shr 8) and 0xff) - ((first shr 8) and 0xff)) + abs((c and 0xff) - (first and 0xff))
-            if (d > 24) return@runCatching false
-        }
-    }
-    true
-}.getOrDefault(false)

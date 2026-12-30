@@ -61,6 +61,7 @@ import androidx.compose.foundation.layout.ime
 import com.kilon.agentvscreen.core.VScreenTyping
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.CloseFullscreen
@@ -260,7 +261,8 @@ class FullscreenActivity : PageActivity() {
         var hintAt by remember { mutableLongStateOf(0L) }
         var appLabel by remember { mutableStateOf<String?>(null) }
         var left by remember { mutableLongStateOf(-1L) }
-        LaunchedEffect(s.displayId, s.operating) {
+        LaunchedEffect(s.displayId, s.operating, with?.pkg) {
+            if (with != null) { appLabel = with.app; return@LaunchedEffect }
             val id = s.displayId ?: return@LaunchedEffect
             appLabel = withContext(Dispatchers.IO) {
                 runCatching { VScreenShell.topPackage(id) }.getOrNull()?.let { pkg ->
@@ -451,9 +453,7 @@ class FullscreenActivity : PageActivity() {
                                 } else if (!held && !moved) hintAt = SystemClock.uptimeMillis()
                             }
                         }) {
-                        if (with != null && !fieldSelecting) {
-                            WithUserCover(with, 1.3f, Modifier.fillMaxSize())
-                        } else if (protection.phase.showLivePreview && demand == ProtectionDemand.LIVE_OPEN) {
+                        if (protection.phase.showLivePreview && demand == ProtectionDemand.LIVE_OPEN) {
                             VScreenLiveFrame(session, Modifier.fillMaxSize())
                         } else if (fieldSelecting && protection.phase.showSensitiveContent) {
                             if (fieldMark.capture != null) {
@@ -470,6 +470,7 @@ class FullscreenActivity : PageActivity() {
                                 }
                             }
                         }
+                        Covered(with.takeIf { !fieldSelecting }) { WithUserCover(it, 1.45f, Modifier.fillMaxSize()) }
                         if (marking) Canvas(Modifier.fillMaxSize()) {
                             val pa = mark.a; val pb = mark.b
                             if (req?.kind == UserAsk.Kind.POINT && pa != null) {
@@ -502,7 +503,7 @@ class FullscreenActivity : PageActivity() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(7.dp).clip(CircleShape).background(if (mode == Mode.ACTING) Brush.sweepGradient(Palette.rainbow) else SolidColor(Palette.of(mode))))
                         Spacer(Modifier.width(5.dp))
-                        val word = if (recording) tr(S.fullscreen_activity_recording_a_routine, teachN, steps(teachN)) else if (prepId != null) tr(S.fullscreen_activity_getting_ready_to_show) else if (with != null) tr(S.overlay_handed_to_you, with.app) else s.agentTitle ?: (Palette.word(mode) + if (mode == Mode.STANDBY && left >= 0) (" · " + tr(S.fullscreen_activity_power_save_in, left / 60000, "%02d".format((left / 1000) % 60))) else "")
+                        val word = if (recording) tr(S.fullscreen_activity_recording_a_routine, teachN, steps(teachN)) else if (prepId != null) tr(S.fullscreen_activity_getting_ready_to_show) else if (with != null) Palette.word(mode) else s.agentTitle ?: (Palette.word(mode) + if (mode == Mode.STANDBY && left >= 0) (" · " + tr(S.fullscreen_activity_power_save_in, left / 60000, "%02d".format((left / 1000) % 60))) else "")
                         Text(
                             word,
                             color = cs.onSurfaceVariantSummary,
@@ -601,7 +602,8 @@ class FullscreenActivity : PageActivity() {
                 if (!hideControls) Row(Modifier.onSizeChanged { rowH = it.height.toFloat() }.eatTouches().glassSheet(RoundedCornerShape(30.dp)).padding(horizontal = 7.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     if (with != null) {
-                        Pill(with.handBack, with.icon, Palette.takeover.copy(alpha = if (with.busy) 0.5f else 1f), Color(0xFF052E1C)) { if (!with.busy) giveBack(applicationContext, "full screen") }
+                        Pill(tr(S.overview_open), Icons.AutoMirrored.Filled.OpenInNew, cs.secondaryContainer, cs.primary) { openOnMain(this@FullscreenActivity, with) }
+                        Pill(with.handBack, with.mark, Palette.takeover.copy(alpha = if (with.busy) 0.5f else 1f), Color(0xFF052E1C)) { if (!with.busy) giveBack(applicationContext, "full screen") }
                     } else if (takenOver) {
                         Circle(Icons.AutoMirrored.Filled.ArrowBack, tr(S.app_back), cs.secondaryContainer, cs.onSurface) { vscreenUserInput(session) { Teach.key("back"); VScreenShell.key(it, "back") } }
                         Circle(Icons.Filled.Keyboard, tr(S.fullscreen_activity_type), if (typing) cs.primary else cs.secondaryContainer, if (typing) cs.onPrimary else cs.onSurface) { typing = !typing }

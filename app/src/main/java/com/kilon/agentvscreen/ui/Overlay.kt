@@ -1066,7 +1066,7 @@ internal fun OverlayContent(fixed: BackgroundOperation.State? = null, picture: (
     val octx = LocalContext.current
     // 1.4.0-beta11: no effect here ends a lesson any more (a hand-back is handled once, in Teach.onTakeoverEnded).
     // 1.4.0-beta2: the app is with the user on the main screen: no stale picture, one way to hand it back.
-    val title = with?.let { tr(S.overlay_handed_to_you, it.app) } ?: teachN?.let { tr(S.fullscreen_activity_recording_a_routine, it, steps(it)) } ?: (if (lesson is com.kilon.agentvscreen.cmd.Lesson.Ready) tr(S.overlay_getting_ready_to_show) else null) ?: s.agentTitle ?: when (mode) {
+    val title = with?.let { Palette.word(mode) } ?: teachN?.let { tr(S.fullscreen_activity_recording_a_routine, it, steps(it)) } ?: (if (lesson is com.kilon.agentvscreen.cmd.Lesson.Ready) tr(S.overlay_getting_ready_to_show) else null) ?: s.agentTitle ?: when (mode) {
         Mode.ACTING -> s.action?.take(18) ?: Palette.word(mode)
         Mode.STANDBY -> if (left >= 0) tr(S.look_agent_standby) + " · ${left / 60000}:${"%02d".format((left / 1000) % 60)}" else Palette.word(mode)
         Mode.IDLE -> if (s.powerSaving) tr(S.overlay_standby_paused_power_saving) else tr(S.look_idle)
@@ -1094,7 +1094,8 @@ internal fun OverlayContent(fixed: BackgroundOperation.State? = null, picture: (
                     .then(if (s.miniShowControls) Modifier.tapOrEat { if (s.miniTapToExpand) Overlay.fromMini() } else Modifier),
             ) {
                 var foot by remember { mutableStateOf(0) }
-                CompositionLocalProvider(LocalFoot provides foot) { if (with != null) WithUserCover(with, mk, Modifier.fillMaxSize(), brief = true) else if (picture != null) picture(owner) else VScreenLiveFrame(owner, Modifier.fillMaxSize(), subtitles = false) }
+                CompositionLocalProvider(LocalFoot provides foot) { if (picture != null) picture(owner) else VScreenLiveFrame(owner, Modifier.fillMaxSize(), subtitles = false) }
+                Covered(with) { WithUserCover(it, mk, Modifier.fillMaxSize(), brief = true) }
                 Spoken(owner, mk, Modifier.align(Alignment.BottomCenter), if (s.miniShowControls && action != null) (32 * mk).dp else (6 * mk).dp) { foot = it }
                 val asks = waiting.size + if (review != null || showing) 1 else 0
                 if (asks > 0) Box(Modifier.fillMaxSize().background(cs.surface.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) { AskMark(22f, asks) }
@@ -1143,7 +1144,7 @@ internal fun OverlayContent(fixed: BackgroundOperation.State? = null, picture: (
                             .padding(horizontal = (9 * mk).dp, vertical = (4 * mk).dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(with?.icon ?: if (dark) Icons.Filled.SmartToy else Icons.Filled.Stop, null, tint = if (dark) Color(0xFF052E1C) else Color.White, modifier = Modifier.size((11 * mk).dp))
+                        Icon(with?.mark ?: if (dark) Icons.Filled.SmartToy else Icons.Filled.Stop, null, tint = if (dark) Color(0xFF052E1C) else Color.White, modifier = Modifier.size((11 * mk).dp))
                         Spacer(Modifier.width((2 * mk).dp))
                         Text(action.first, color = if (dark) Color(0xFF052E1C) else Color.White, fontSize = (10 * mk).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
@@ -1171,7 +1172,7 @@ internal fun OverlayContent(fixed: BackgroundOperation.State? = null, picture: (
                 var foot by remember { mutableStateOf(0) }
                 CompositionLocalProvider(LocalFoot provides foot) { PictureLayer(owner, k, picture) }
                 Spoken(owner, k, Modifier.align(Alignment.BottomCenter), if (action != null || Overlay.barShown.value) (42 * k).dp else (9 * k).dp) { foot = it }
-                if (with != null) WithUserCover(with, k, Modifier.fillMaxSize().eatTouches())
+                Covered(with) { WithUserCover(it, k, Modifier.fillMaxSize().eatTouches()) }
                 // 2.0.0-beta8 (G.4): dragged into top-right corner: overlay only a compact text pill, keeping the preview un-dimmed.
                 if (Overlay.cornerHot.value) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
@@ -1248,7 +1249,7 @@ internal fun OverlayContent(fixed: BackgroundOperation.State? = null, picture: (
                         .padding(horizontal = (11 * k).dp, vertical = (5 * k).dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(with?.icon ?: if (dark) Icons.Filled.SmartToy else Icons.Filled.Stop, null, tint = if (dark) Color(0xFF052E1C) else Color.White, modifier = Modifier.size((13 * k).dp))
+                    Icon(with?.mark ?: if (dark) Icons.Filled.SmartToy else Icons.Filled.Stop, null, tint = if (dark) Color(0xFF052E1C) else Color.White, modifier = Modifier.size((13 * k).dp))
                     Spacer(Modifier.width((3 * k).dp))
                     Text(action.first, color = if (dark) Color(0xFF052E1C) else Color.White, fontSize = (11 * k).sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
@@ -1368,6 +1369,14 @@ private fun PictureLayer(owner: String, k: Float, picture: (@Composable (String)
             Icon(Icons.Filled.PanTool, null, tint = Color.White, modifier = Modifier.offset { IntOffset(holdAt.x.roundToInt() - 24, holdAt.y.roundToInt() - 24) }.size(16.dp))
         }
     }
+}
+
+/** [cover] over the picture while [with] is there. The picture under it is the last one the app left, so it fades in over that and out to the live one. */
+@Composable
+internal fun Covered(with: WithUser?, cover: @Composable (WithUser) -> Unit) {
+    var last by remember { mutableStateOf(with) }
+    if (with != null) last = with
+    AnimatedVisibility(with != null, enter = fadeIn(androidx.compose.animation.core.tween(if (animateLook) 240 else 0)), exit = fadeOut(androidx.compose.animation.core.tween(if (animateLook) 240 else 0))) { last?.let { cover(it) } }
 }
 
 /** What a realtime model is saying, in letters made for this window and not for the screen in it, and who is heard. [covers]: the pixels it takes at the bottom. */

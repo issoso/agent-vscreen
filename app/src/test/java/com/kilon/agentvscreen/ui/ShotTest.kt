@@ -21,6 +21,8 @@ import java.io.FileOutputStream
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -373,39 +375,95 @@ class OverlayShotTest {
     }
 }
 
-/** The app is with the user on the main screen: the same is said by the large window, the small one and the tab. */
+/** The app is with the user on the main screen: the same is said by the window (large, small, folded), the full screen page and the home page. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(application = android.app.Application::class, qualifiers = "w900dp-h700dp-xhdpi")
+@Config(application = android.app.Application::class, qualifiers = "zh-rCN-w900dp-h460dp-xhdpi")
 class WithUserShotTest {
-    @Test fun windows() {
-        animateLook = false; Glass.blurOk = false
-        val app = org.robolectric.RuntimeEnvironment.getApplication()
-        com.kilon.agentvscreen.host.AppLogger.init(app); com.kilon.agentvscreen.api.ApiConfig.init(app); com.kilon.agentvscreen.Changes.markSeen(app)
-        val own = com.kilon.agentvscreen.core.VScreenOwnership
-        val me = com.kilon.agentvscreen.core.ManualScreen.SESSION
-        own.movedByUser(app, "default", "com.android.chrome", 7, null); own.movedByUser(app, me, "com.android.calculator", 8, null)
-        val base = com.kilon.agentvscreen.core.BackgroundOperation.State(ownerSessionId = "default", displayId = 5, screenWidth = 1080, screenHeight = 2340, connection = com.kilon.agentvscreen.core.BackgroundOperation.Connection.READY)
-        val states = listOf(base.copy(operating = true), base.copy(takeoverSessionId = "default"), base.copy(userStopped = true), base.copy(ownerSessionId = me, takeoverSessionId = me))
-        try {
-            for ((name, small, width) in listOf(Triple("large", false, 190), Triple("small", true, 94))) {
-                val seen = mutableListOf<String>()
-                val a = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup().get()
-                Overlay.mini.value = small; Overlay.widthPx.floatValue = width * a.resources.displayMetrics.density
-                a.setContent { AvsTheme {
-                    androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.background(androidx.compose.ui.graphics.Color(0xFFE9EBF2)).padding(12.dp)) {
-                        states.forEach { st -> OverlayContent(st) { if (small) seen += it } }
-                        if (small) { OverlayContent(states[0].copy(miniShowControls = true)) { seen += it }; DockTab(modeOf(states[0], WithUser("Chrome", manual = false, busy = false)), true) }
-                    }
-                } }
-                repeat(20) { ShadowLooper.idleMainLooper(); Thread.sleep(20) }
-                org.junit.Assert.assertTrue("the small window shows the page the app has left", seen.isEmpty())
-                System.getenv("AVS_SHOTS")?.let { out ->
-                    val v = a.window.decorView; val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(b))
-                    FileOutputStream(File(out, "with-user-$name.png")).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                }
+    private val app = org.robolectric.RuntimeEnvironment.getApplication()
+    private val own = com.kilon.agentvscreen.core.VScreenOwnership
+    private val me = com.kilon.agentvscreen.core.ManualScreen.SESSION
+    private val base = com.kilon.agentvscreen.core.BackgroundOperation.State(ownerSessionId = "default", displayId = 5, screenWidth = 1080, screenHeight = 2340, connection = com.kilon.agentvscreen.core.BackgroundOperation.Connection.READY)
+
+    private fun install(pkg: String, name: String, color: Int) {
+        val pm = org.robolectric.Shadows.shadowOf(app.packageManager)
+        val ai = android.content.pm.ApplicationInfo().apply { packageName = pkg; this.name = name; nonLocalizedLabel = name }
+        pm.installPackage(android.content.pm.PackageInfo().apply { packageName = pkg; applicationInfo = ai })
+        pm.setApplicationIcon(pkg, object : android.graphics.drawable.Drawable() {
+            override fun draw(c: Canvas) {
+                val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG); val r = android.graphics.RectF(bounds)
+                p.color = color; c.drawRoundRect(r, r.width() * 0.26f, r.width() * 0.26f, p)
+                p.color = -1; c.drawCircle(r.centerX(), r.centerY(), r.width() * 0.28f, p); p.color = color; c.drawCircle(r.centerX(), r.centerY(), r.width() * 0.15f, p)
             }
-        } finally { Overlay.mini.value = false; own.clear(app, "test") }
+            override fun setAlpha(a: Int) {}
+            override fun setColorFilter(f: android.graphics.ColorFilter?) {}
+            @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+        })
+    }
+    private fun shoot(a: android.app.Activity, name: String) {
+        repeat(24) { ShadowLooper.idleMainLooper(40, java.util.concurrent.TimeUnit.MILLISECONDS); Thread.sleep(10) }
+        val out = System.getenv("AVS_SHOTS") ?: return
+        val v = a.window.decorView; val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(b))
+        FileOutputStream(File(out, "with-user-$name.png")).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    @org.junit.Before fun setUp() {
+        animateLook = false; Glass.blurOk = false
+        com.kilon.agentvscreen.host.AppLogger.init(app); com.kilon.agentvscreen.api.ApiConfig.init(app); com.kilon.agentvscreen.Changes.markSeen(app)
+        install("com.hihonor.baidu.browser", "浏览器", 0xFF2F7BF6.toInt()); install("com.netease.cloudmusic", "网易云音乐", 0xFFE5484D.toInt())
+        own.movedByUser(app, "default", "com.hihonor.baidu.browser", 7, null); own.movedByUser(app, me, "com.netease.cloudmusic", 8, null)
+    }
+    @org.junit.After fun tearDown() { Overlay.mini.value = false; own.clear(app, "test") }
+
+    @Test fun windows() {
+        val states = listOf(base.copy(operating = true), base.copy(userStopped = true), base.copy(ownerSessionId = me, takeoverSessionId = me))
+        for (night in listOf(false, true)) for ((name, small, width) in listOf(Triple("large", false, 190), Triple("small", true, 94))) {
+            if (night) org.robolectric.RuntimeEnvironment.setQualifiers("+night")
+            val a = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup().get()
+            Overlay.mini.value = small; Overlay.widthPx.floatValue = width * a.resources.displayMetrics.density
+            a.setContent { AvsTheme {
+                androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.background(androidx.compose.ui.graphics.Color(if (night) 0xFF0B0D14 else 0xFFE9EBF2)).padding(12.dp)) {
+                    states.forEach { st -> OverlayContent(st) { } }
+                    if (small) {
+                        OverlayContent(states[0].copy(miniShowControls = false)) { }
+                        DockTab(modeOf(states[0], withUser(states[0])), true)
+                    }
+                    androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.width(12.dp))
+                    EmptyScreenCover(androidx.compose.ui.Modifier.width(width.dp).height((width * 2.16f).dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)))
+                }
+            } }
+            shoot(a, name + if (night) "-dark" else "")
+        }
+    }
+
+    @Test fun pages() {
+        org.robolectric.RuntimeEnvironment.setQualifiers("zh-rCN-w361dp-h800dp-notnight-xhdpi")
+        val old = com.kilon.agentvscreen.core.BackgroundOperation.state.value
+        com.kilon.agentvscreen.core.BackgroundOperation.updateStateForTest { base }
+        try {
+            for (night in listOf(false, true)) {
+                if (night) org.robolectric.RuntimeEnvironment.setQualifiers("+night")
+                val f = Robolectric.buildActivity(FullscreenActivity::class.java).setup().visible().get()
+                shoot(f, "full" + if (night) "-dark" else "")
+                val a = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup().get()
+                a.setContent { AvsTheme { CompositionLocalProvider(LocalHost provides java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(AppHost::class.java)) { _, _, _ -> null } as AppHost) {
+                    androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.fillMaxSize().background(top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface).padding(12.dp)) {
+                        Stage(base, modeOf(base, withUser(base)), null, with = withUser(base))
+                    }
+                } } }
+                shoot(a, "home" + if (night) "-dark" else "")
+            }
+        } finally { com.kilon.agentvscreen.core.BackgroundOperation.updateStateForTest { old } }
+    }
+
+    /** The picture under it may be the page the app has left: it is covered, not shown beside the words. */
+    @Test fun theSmallWindowIsCovered() {
+        val a = Robolectric.buildActivity(androidx.activity.ComponentActivity::class.java).setup().get()
+        Overlay.mini.value = true; Overlay.widthPx.floatValue = 94 * a.resources.displayMetrics.density
+        a.setContent { AvsTheme { OverlayContent(base) { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Magenta)) } } }
+        repeat(20) { ShadowLooper.idleMainLooper(); Thread.sleep(10) }
+        val v = a.window.decorView; val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(Canvas(b))
+        val d = a.resources.displayMetrics.density
+        org.junit.Assert.assertNotEquals(0xFFFF00FF.toInt(), b.getPixel((54 * d).toInt(), (60 * d).toInt()))
     }
 }
 
