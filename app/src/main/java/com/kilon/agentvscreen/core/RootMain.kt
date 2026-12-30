@@ -101,7 +101,7 @@ class RootMain {
                         if (shell != null) {
                             shell.accept(reply, ::stopWorker)
                             // From here on it may live for days: nothing more is written to the file.
-                            System.setErr(java.io.PrintStream(object : java.io.OutputStream() { override fun write(b: Int) {} }))
+                            java.io.FileOutputStream("/dev/null").use { Os.dup2(it.fd, 2) }
                         }
                         log("binder to $pkg: " + if (shell == null) "sent" else "accepted")
                     }.onFailure { log("binder to $pkg: ${it.javaClass.simpleName}: ${it.message}") }
@@ -123,8 +123,8 @@ class RootMain {
                 .onFailure { log("pid file: ${it.message}") }
             send(request)
             LoopWatchdog.process.startLoop("vscreen-root-watch", critical = true) { watch ->
-                // Allow the app's 10s delivery wait plus launcher and provider reply time.
-                var delay = if (shell == null) 30_000L else 15_000L
+                // Allow the app's 20 s delivery wait plus the provider's reply.
+                var delay = if (shell == null) 30_000L else 25_000L
                 while (watch.active) {
                     Thread.sleep(delay)
                     if (shell != null) delay = 5_000L
@@ -382,7 +382,8 @@ internal class ShellLauncher(val appUid: Int, private val apk: String) {
         if (id == STOP) return
         val devNull = File("/dev/null")
         val log = log(appUid)
-        runCatching { read(log) }.onFailure { log.delete() } // refuse links, foreign owners and non-regular files
+        log.delete()
+        check(log.createNewFile()) { "log" } // new, and ours: neither a link nor what an earlier worker said
         ProcessBuilder("/system/bin/app_process", "/system/bin", "--nice-name=$name", RootMain::class.java.name,
             BuildConfig.APPLICATION_ID, BuildConfig.VERSION_CODE.toString(), apk, user.toString(), id, appUid.toString())
             .apply { environment()["CLASSPATH"] = apk }

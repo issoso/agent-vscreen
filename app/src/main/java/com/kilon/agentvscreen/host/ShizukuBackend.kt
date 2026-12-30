@@ -283,22 +283,22 @@ class ShizukuBackend(private val appContext: Context) {
         val t0 = android.os.SystemClock.elapsedRealtime()
         val said = StringBuffer()
         fun say(what: String) { if (said.length < 600) said.append("+${android.os.SystemClock.elapsedRealtime() - t0}ms ").append(what.take(320)).append("; ") }
-        val proc = launcher(request)
-        say("asked")
-        val readers = listOf(proc.inputStream, proc.errorStream).map { stream ->
-            Thread({ runCatching { stream?.bufferedReader()?.useLines { lines -> lines.forEach(::say) } } }, "shizuku-launcher-out").apply { isDaemon = true; start() }
-        }
         Thread({
-            val wait = Clock.Wait(VScreenRemoteDisplay.LAUNCH_MS)
-            val code = ended(proc, wait)
-            if (code == null) { say("still running"); quiet("ShizukuBackend:launcher") { proc.destroy() } }
-            else {
+            // Shizuku itself may go away at any point.
+            try {
+                val proc = launcher(request)
+                say("asked")
+                val readers = listOf(proc::getInputStream, proc::getErrorStream).map { stream ->
+                    Thread({ runCatching { stream().bufferedReader().useLines { lines -> lines.forEach(::say) } } }, "shizuku-launcher-out").apply { isDaemon = true; start() }
+                }
+                val code = ended(proc, Clock.Wait(VScreenRemoteDisplay.LAUNCH_MS))
+                if (code == null) { say("still running"); proc.destroy(); return@Thread }
                 readers.forEach { it.join(300) }
                 say("ended $code")
-                if (code != 0) refused(IllegalStateException("shell launcher exit=$code $said"))
-            }
+                if (code != 0) refused(IllegalStateException("shell launcher exit=$code: $said"))
+            } catch (e: Exception) { refused(IllegalStateException("shell launcher: ${e.message}: $said", e)) }
         }, "shizuku-launcher").apply { isDaemon = true }.start()
-        return { said.toString() + "worker: " + workerSaid() }
+        return { said.toString() + if ("worker" in said) "worker: " + workerSaid() else "" }
     }
 
     internal fun stopShell() {

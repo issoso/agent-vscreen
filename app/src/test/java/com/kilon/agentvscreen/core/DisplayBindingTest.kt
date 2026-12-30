@@ -311,4 +311,18 @@ class DisplayBindingTest {
         assertSame(b, workers.submit<IBinder> { binding.service("gate").getOrThrow() }.get(5, SECONDS))
         assertEquals(2, looks.get())
     }
+
+    /** The binder and the end of the wait at the same moment: it is taken or refused, never taken and thrown away. */
+    @Test fun aBinderAfterTheTimeIsRefused() {
+        val server = Binder(); val ids = LinkedBlockingQueue<String>()
+        lateinit var binding: Binding
+        var late: IBinder? = server
+        binding = Binding(
+            bind = { _, _ -> }, ping = { _, _ -> pings.incrementAndGet() }, lost = {}, timeoutMs = 10, shellMs = 30, server = { server }, authorized = { true },
+            launchShell = { id, _ -> ids.add(id); { late = binding.acceptShell(2000, id, Binder()); "asked" } }, destroy = { fail("an accepted worker was destroyed") },
+        )
+        assertTrue(binding.service("gate").isFailure)
+        assertNull(late)
+        assertEquals(0, pings.get())
+    }
 }
