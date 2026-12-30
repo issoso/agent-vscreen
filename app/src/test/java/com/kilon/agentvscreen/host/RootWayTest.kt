@@ -145,6 +145,11 @@ class RootWayTest {
         assertTrue(Readiness.ready(sleepingItems))
         assertTrue(sleepingItems.none { it.code == "no_privilege" })
 
+        // #161: woken on demand, the tailnet node takes some seconds to connect; that is no fault.
+        val far = base.copy(rootSleeping = true, remoteMode = "builtin", remoteUp = false)
+        assertTrue(Readiness.evaluate(far).any { it.code == "remote_down" })
+        assertTrue(Readiness.evaluate(far.copy(remoteSettling = true)).none { it.code == "remote_down" })
+
         // Non-sleeping NOT_RUNNING / NOT_AUTHORIZED / NOT_INSTALLED must still block.
         for (priv in listOf("NOT_RUNNING", "NOT_AUTHORIZED", "NOT_INSTALLED")) {
             val blocked = Readiness.evaluate(base.copy(privilege = priv, rootSleeping = false))

@@ -258,6 +258,12 @@ object Tailnet {
      */
     @Volatile var waitingSince = 0L; private set
     const val SLOW_MS = 15_000L
+    /** Not reachable yet, but only just begun: nothing to report or to repair before [SLOW_MS] are over. */
+    fun settling(ctx: Context): Boolean = when (ApiConfig.tailnetMode) {
+        Mode.BUILTIN -> phase(ctx) == Phase.STARTING && (waitedMs().takeIf { it > 0L } ?: HostService.upMs) in 1..SLOW_MS
+        Mode.SYSTEM -> HostService.upMs in 1..SLOW_MS
+        Mode.OFF -> false
+    }
     fun waitedMs(): Long = waitingSince.takeIf { it > 0 }?.let { android.os.SystemClock.elapsedRealtime() - it } ?: 0L
 
     /**

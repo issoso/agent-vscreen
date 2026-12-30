@@ -369,9 +369,9 @@ object VScreenPerception {
     internal fun restless(displayId: Int): Boolean =
         (watcher(displayId)?.pace?.restlessMs(SystemClock.elapsedRealtime()) ?: 0L) >= ReadingPace.LONGEST_MS
 
-    fun mask(displayId: Int, minSpanMs: Long = MotionTrack.MIN_SPAN_MS): Mask? = watcher(displayId)?.let { w ->
+    fun mask(displayId: Int, minSpanMs: Long = MotionTrack.MIN_SPAN_MS, sinceMs: Long = 0L): Mask? = watcher(displayId)?.let { w ->
         val m = w.motion ?: return null
-        m.moving(SystemClock.elapsedRealtime(), minSpanMs)?.let { Mask(it, m.cols, m.rows, w.d.width, w.d.height) }
+        m.moving(SystemClock.elapsedRealtime(), minSpanMs, sinceMs)?.let { Mask(it, m.cols, m.rows, w.d.width, w.d.height) }
     }
 
     /** OCR items outside the moving areas (the words inside a playing video are not the page's words). */
@@ -551,7 +551,7 @@ object VScreenPerception {
                                 }
                             }
                             if (!w.running || d.released || isOcrPaused(d.displayId)) return@execute
-                            val r = runCatching { VScreenOcr.recognize(d.displayId, frameCopy, frameVer, accurate = VScreenOcr.accurateEnabled()) }.getOrNull()
+                            val r = runCatching { VScreenOcr.recognize(d.displayId, frameCopy, frameVer, accurate = VScreenOcr.accurateEnabled(), by = if (forced) "wait" else "background") }.getOrNull()
                             if (r != null) { w.ocrMs = r.ms; w.ocrEngine = r.engine }
                             if (r != null && r.error == null && w.running && !d.released) {
                                 val (words, boxes) = if (uniform) emptyList<String>() to emptyMap()

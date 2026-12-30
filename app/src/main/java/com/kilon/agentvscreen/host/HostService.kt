@@ -45,6 +45,9 @@ class HostService : Service() {
         private val running = MutableStateFlow(false)
         internal val alive = running.asStateFlow()
         val isAlive get() = running.value
+        @Volatile private var startedAt = 0L
+        /** How long the service has been up; 0 while it is not. */
+        val upMs: Long get() = if (isAlive) android.os.SystemClock.elapsedRealtime() - startedAt else 0L
         internal fun setAliveForTest(v: Boolean) { running.value = v }
         @Volatile var server: ApiServer? = null; private set
         private const val CHANNEL = "agent_vscreen_host"
@@ -177,6 +180,7 @@ class HostService : Service() {
             stopSelf()
             return
         }
+        startedAt = android.os.SystemClock.elapsedRealtime()
         running.value = true
         liveInstance = this
         Privileged.wakeRootIfNeeded(applicationContext, "service start")

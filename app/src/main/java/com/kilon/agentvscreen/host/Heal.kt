@@ -93,6 +93,8 @@ object Heal {
     fun remote(ctx: Context): Pair<Boolean, String> {
         if (com.kilon.agentvscreen.api.ApiConfig.tailnetMode != Tailnet.Mode.BUILTIN)
             return false to tr(S.heal_this_uses_the_system_s)
+        // Still connecting for the first time: a restart would only begin that again.
+        waitFor(Tailnet.SLOW_MS) { !Tailnet.settling(ctx) }
         if (Tailnet.phase(ctx) == Tailnet.Phase.CONNECTED) return true to tr(S.heal_tailscale_is_connected)
         Tailnet.restart(ctx.applicationContext)
         if (waitFor(20_000) { Tailnet.phase(ctx) == Tailnet.Phase.CONNECTED }) return true to tr(S.heal_restarted_the_built_in_tailscale)

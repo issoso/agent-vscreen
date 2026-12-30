@@ -2175,6 +2175,7 @@ vscreen_act_look_at_the_screenshot_to	agent	。看截图决定下一步	. Look a
 vscreen_act_looked_screen_settled	agent	看了一眼（画面稳定，{0}）	looked (screen settled, {0})
 vscreen_act_looked_stop_condition_at	agent	看了一眼：{0} 时停止条件 {1}	looked: stop condition {1} at {0}
 vscreen_act_looked_the_picture_kept_changing	agent	看了一眼（3 秒内画面一直在变，没等到稳定；有没有明显变化看【这段时间】）	looked (the picture kept changing for 3 s, never settled; see [Meanwhile] for clear changes)
+vscreen_act_moves_by_itself	agent	{0}几乎整个都一直在自己动，不再等它停	{0} keeps moving by itself nearly everywhere; not waited for any longer
 vscreen_act_no	agent	否	no
 vscreen_act_no_app_on_the_screen	agent	副屏上没有应用，段存不到哪里	No app on the screen, so there's nowhere to save the segment
 vscreen_act_no_clear_change_in	agent	{0}没有明显变化	no clear change in {0}

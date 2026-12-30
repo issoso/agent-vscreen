@@ -78,10 +78,11 @@ class MotionTrack(val cols: Int, val rows: Int) {
      * touch each cell only now and then, so only the video's busy middle passed [RATE]. Now: cells that changed in at
      * least [RATE_TOUCHED] of the looks are joined into areas; an area that holds a busy core (at least [MIN_CELLS]
      * cells over [RATE], or that moved in [MIN_BURSTS] separate bursts over [LONG_WINDOW_MS]) is moving as a whole,
-     * as its bounding rectangle. Looks during and just after our own actions are left out.
+     * as its bounding rectangle. Looks during and just after our own actions are left out, and those before [sinceMs]
+     * (another page).
      */
-    @Synchronized fun moving(nowMs: Long, minSpanMs: Long = MIN_SPAN_MS): BooleanArray? {
-        val own = looks.filter { nowMs - it.first <= LONG_WINDOW_MS && !ours(it.first) }
+    @Synchronized fun moving(nowMs: Long, minSpanMs: Long = MIN_SPAN_MS, sinceMs: Long = 0L): BooleanArray? {
+        val own = looks.filter { it.first >= sinceMs && nowMs - it.first <= LONG_WINDOW_MS && !ours(it.first) }
         val fresh = own.filter { nowMs - it.first - excludedAfter(it.first, nowMs) <= WINDOW_MS }
         val n = cols * rows
         // Continuous motion, from the short window.

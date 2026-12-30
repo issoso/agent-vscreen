@@ -58,6 +58,8 @@ object Readiness {
         val remoteUp: Boolean,
         /** Why remote is not up, in the user's words (Tailnet's phase line); null = no detail. */
         val remoteWhy: String? = null,
+        /** 2.1.1-beta10 (#161): it is only just connecting, as after every start on demand: no fault yet. */
+        val remoteSettling: Boolean = false,
         /** Words for the foreground / frozen problem (Liveness), null = the short default. */
         val liveWhy: String? = null,
         // The deeper facts (null = not looked at: ping and the wake-up check stay cheap; status looks).
@@ -99,7 +101,7 @@ object Readiness {
             add(Item("not_foreground_service", false, i.liveWhy ?: tr(S.readiness_the_service_is_not_a)))
         else if (i.frozen)
             add(Item("frozen_in_background", false, i.liveWhy ?: tr(S.readiness_the_system_recently_froze_agent)))
-        if (i.remoteMode != "off" && !i.remoteUp)
+        if (i.remoteMode != "off" && !i.remoteUp && !i.remoteSettling)
             add(Item("remote_down", false, tr(S.readiness_access_from_other_devices_is) +
                 (i.remoteWhy?.let { tr(S.public_guide_text, it) } ?: "")))
         if (i.a11yOn == false)
@@ -163,6 +165,7 @@ object Readiness {
             privilege = s.privilege.name, connection = s.connection.name, needsReconnect = s.needsExplicitReconnect,
             userStopped = s.userStopped, frozen = Liveness.frozenUnresolved(), remoteMode = mode.key, remoteUp = remoteUp,
             remoteWhy = if (!remoteUp && phase != null) runCatching { Tailnet.line(ctx) }.getOrNull() else null,
+            remoteSettling = !remoteUp && runCatching { Tailnet.settling(ctx) }.getOrDefault(false),
             liveWhy = Liveness.problem(),
             ocrCrashedEngines = com.kilon.agentvscreen.core.VScreenOcr.crashedEngines(ctx),
             unhealthyWatchdogs = unhealthy,

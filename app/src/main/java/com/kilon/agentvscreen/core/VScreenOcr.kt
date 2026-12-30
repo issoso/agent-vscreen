@@ -488,7 +488,20 @@ internal object VScreenOcr {
      * fall back to ML Kit and say so in [Result.fallback]. When one engine crashed during self-test,
      * it is not loaded in this versionCode and the other engine takes over.
      */
-    fun recognize(displayId: Int, frame: Bitmap, version: Long, accurate: Boolean = false, exactFrame: Boolean = false): Result {
+    fun recognize(displayId: Int, frame: Bitmap, version: Long, accurate: Boolean = false, exactFrame: Boolean = false,
+                  /** For the log: who asks. Two readings in a row look the same there, whoever they were for (#161). */
+                  by: String = "other"): Result {
+        val asked = SystemClock.elapsedRealtime()
+        val busyMs = VScreenPaddleOcr.busyMs()
+        return read(displayId, frame, version, accurate, exactFrame).also { r ->
+            val all = SystemClock.elapsedRealtime() - asked
+            if (all >= SLOW_LOG_MS) AppLogger.info(TAG, "read for=$by v$version ${all}ms, of it recognising ${if (r.frameVersion == version) r.ms else 0}ms" +
+                (if (busyMs > 0) ", another reading had run for ${busyMs}ms" else "") + (if (r.frameVersion != version) ", shared v${r.frameVersion}" else "") + ", ${r.items.size} words")
+        }
+    }
+    private const val SLOW_LOG_MS = 300L
+
+    private fun read(displayId: Int, frame: Bitmap, version: Long, accurate: Boolean, exactFrame: Boolean): Result {
         if (com.kilon.agentvscreen.host.ThermalGuard.ocrPaused) return Result(emptyList(), displayId, version, 0L, THERMAL_LIMIT)
         val ctx = BackgroundOperation.appContextOrNull()
         if (ctx != null) recoverIfNeeded(ctx)

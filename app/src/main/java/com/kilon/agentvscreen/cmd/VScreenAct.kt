@@ -71,18 +71,33 @@ internal class Probe(
     }
     private val since = SystemClock.elapsedRealtime()
     /** Areas already playing before (video, carousel): not waited for, not read. */
-    private var maskNow: Mask? = VScreenPerception.mask(d.displayId, if (look) MotionTrack.LOOK_SPAN_MS else MotionTrack.MIN_SPAN_MS)
-    private var maskAt = SystemClock.elapsedRealtime()
+    private var playing: Mask? = VScreenPerception.mask(d.displayId, if (look) MotionTrack.LOOK_SPAN_MS else MotionTrack.MIN_SPAN_MS)
     /**
-     * 1.3.0: a look (no action of ours before it) asks again while it waits: a page whose video started just before
-     * (or a watcher that has only just begun) gets its moving area after about a second, not never.
+     * 2.1.1-beta10 (#161): what moves by itself on the page as it is now, found out while a settle wait goes on. Known
+     * only from before, a page that had just opened when it was tapped never settled: every such wait ran out, and a
+     * launch took its whole 10 s on an animated home page. Only looks since the action (or the page it brought) count,
+     * and not those the action caused itself ([MotionTrack.ACTION_MS]).
      */
+    private var found: Mask? = null
+        get() = field.takeIf { foundAt >= pageAt }
+    private var foundAt = 0L
+    private var lookedAt = since
+    private val settles = conds.any { it.kind == CondKind.STABLE }
     private val mask: Mask? get() {
-        if (look && maskNow == null && SystemClock.elapsedRealtime() - maskAt >= 300L) {
-            maskAt = SystemClock.elapsedRealtime(); maskNow = VScreenPerception.mask(d.displayId, MotionTrack.LOOK_SPAN_MS)
+        val now = SystemClock.elapsedRealtime()
+        if (settles && now - lookedAt >= 300L) {
+            lookedAt = now
+            val from = if (afterAction) maxOf(actionAt, pageAt) else if (look) 0L else since
+            if (!afterAction || actionAt > 0L) VScreenPerception.mask(d.displayId, MotionTrack.LOOK_SPAN_MS, from)?.let { found = it; foundAt = now }
         }
-        return maskNow
+        return found ?: playing
     }
+    /** The areas of the page that move by themselves, as far as this wait knows. */
+    val moving: Mask? get() = found ?: playing
+    /** Words inside [playing] are the video's, not the page's; on another page the place says nothing. */
+    private val unread: Mask? get() = playing.takeIf { pageAt == 0L }
+    /** Seen for long enough after the action, not something it set going: nothing is left that could settle. */
+    private fun allMoves(now: Long) = found?.mostly == true && now - maxOf(since, actionAt) >= MotionTrack.LOOK_SPAN_MS
     private val needsSmall = afterAction || conds.any {
         it.kind == CondKind.CHANGE || it.kind == CondKind.STILL || it.kind == CondKind.STABLE
     }
@@ -307,7 +322,7 @@ internal class Probe(
         if (ocr != null) {
             hadPostActionOcr = true
             val r = ocr.result
-            val items = if (finalLook) r.items else VScreenPerception.still(r.items, mask)
+            val items = if (finalLook) r.items else VScreenPerception.still(r.items, unread)
             for (it in items) {
                 val box = Rect(it.box)
                 if (!pat.hit(it.text) || !inArea(box)) continue
@@ -375,7 +390,7 @@ internal class Probe(
         hadPostActionOcr = true
         lastObsId = -(ocr.version + 1L)
         lastObsEpochMs = ocr.epochMs.takeIf { it > 0L }
-        return VScreenPerception.still(ocr.result.items, mask).none { pat.hit(it.text) && inArea(Rect(it.box)) }
+        return VScreenPerception.still(ocr.result.items, unread).none { pat.hit(it.text) && inArea(Rect(it.box)) }
     }
 
     /** 2.0.0-beta16 (Item 1): whether [c] appeared only inside the input box just typed into. */
@@ -598,6 +613,7 @@ internal class Probe(
                         when {
                             // After an action: not settled before the app reacted (unless it never does: GRACE_MS).
                             waitingForChange && now - actionAt < GRACE_MS -> null
+                            c.area == null && allMoves(now) -> tr(S.vscreen_act_moves_by_itself, where(c))
                             s >= 500L && now - since >= 300L -> { if (c.area == null) restMs = s; tr(S.vscreen_act_unchanged_for_ms, where(c), s) }
                             now - since >= 1_200L && q.size >= 5 && steady(q.map { it.second }) -> tr(S.vscreen_act_is_left_with_only_a, where(c), (q.maxOf { it.second } * 100).roundToInt().coerceAtLeast(1))
                             else -> null
@@ -1590,7 +1606,7 @@ internal fun VScreenOffloadHandler.runSegment(
             }
             // 1.2: an action after which not one sampled pixel differs is said: the usual cause is a tap that hit nothing.
             if (before != null && so.status == "done") {
-                val mask = VScreenPerception.mask(d.displayId)
+                val mask = probe.moving ?: VScreenPerception.mask(d.displayId)
                 fun sameAsBefore(): Boolean? = d.latestFrame()?.let { VScreenPerception.small(it) }?.let { after ->
                     try { Change.same(before, after, Change.Level.TINY, skip = mask?.rectsIn(after.width, after.height).orEmpty()) } finally { after.recycle() }
                 }

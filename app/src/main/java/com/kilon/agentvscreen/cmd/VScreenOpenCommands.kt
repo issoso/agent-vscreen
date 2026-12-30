@@ -97,7 +97,7 @@ internal fun VScreenOffloadHandler.doLaunch(sid: String, pkg: String, orient: Bo
             }
         } finally { p.close() }
         val ms = SystemClock.elapsedRealtime() - t0
-        facts.done += if (w.met != null) tr(S.vscreen_open_commands_screen_settled_at_s, (ms / 100) / 10.0) else tr(S.vscreen_open_commands_waited_s_still_changing_loading, (ms / 100) / 10.0)
+        facts.done += if (w.met != null && p.moving?.mostly != true) tr(S.vscreen_open_commands_screen_settled_at_s, (ms / 100) / 10.0) else tr(S.vscreen_open_commands_waited_s_still_changing_loading, (ms / 100) / 10.0)
         syncRotation(d)?.let { facts.notes += it }
         val act = VScreenShell.topActivity(d.displayId)
         landed = act?.substringBefore('/')

@@ -24,6 +24,8 @@ object VScreenOwnership {
     private const val TAG = "VScreenOwnership"
     /** How long after the user leaves a handed-over app before one notification asks whether to hand it back. */
     private const val NUDGE_MS = 30_000L
+    /** On neither screen for this long, a task is gone; one that is being moved is missing for a moment only. */
+    private const val GONE_MS = 3_000L
 
     data class Given(
         val pkg: String, val taskId: Int, val session: String, val at: Long,
@@ -56,10 +58,27 @@ object VScreenOwnership {
 
     fun givenFor(pkg: String): Given? = _given.value[pkg]
 
-    /** The agent launched [pkg]: entries of other apps stop blocking it (it works on another app meanwhile). */
+    /**
+     * The agent launched [pkg]: entries of other apps stop blocking it (it works on another app meanwhile). [pkg] itself
+     * is on our screen again, by its own task or, the user having agreed, as a second copy: there is nothing left to
+     * hand back, and what the agent does there is its own (#161: it could look at the copy and do nothing).
+     */
     fun agentLaunched(session: String, pkg: String) {
+        val ours = BackgroundOperation.state.value.displayId?.let { VScreenHandoff.tasksOrNull(it) }.orEmpty().any { it.pkg == pkg }
+        if (ours && _given.value[pkg]?.session == session) drop(pkg)
         _given.update { m -> m.mapValues { (k, g) -> if (g.session == session && k != pkg) g.copy(agentMovedOn = true) else g } }
     }
+
+    private fun drop(pkg: String) {
+        _given.update { it - pkg }
+        missing.remove(pkg)
+        runCatching { BackgroundOperation.appContext?.getSystemService(android.app.NotificationManager::class.java)?.cancel(nudgeId(pkg)) }
+        com.kilon.agentvscreen.ui.Overlay.refresh()
+    }
+    /** Whether the main screen has [taskId], also with nothing in it to show just now; null = its list cannot be read. */
+    private fun onMain(taskId: Int): Boolean? = runCatching { VScreenShell.taskSource(0) }.getOrNull()?.any { it.taskId == taskId }
+    /** Handed-over apps whose task is on neither screen, and since when. */
+    private val missing = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     fun takeNotes(session: String): List<String> = synchronized(pendingNotes) { pendingNotes.remove(session).orEmpty() }
 
@@ -93,7 +112,8 @@ object VScreenOwnership {
     fun handBack(ctx: Context, pkg: String, by: String): String {
         val g = _given.value[pkg] ?: return tr(S.vscreen_ownership_is_not_with_you, pkg)
         val vs = BackgroundOperation.state.value.displayId
-        val onMain = runCatching { com.kilon.agentvscreen.core.VScreenHandoff.tasksOn(0) }.getOrDefault(emptyList()).any { it.taskId == g.taskId }
+        // A list that cannot be read is no proof that the page is gone: the move is tried, and says why it fails.
+        val onMain = onMain(g.taskId) ?: true
         val app = label(ctx, pkg)
         val (moved, line) = when {
             vs == null -> false to tr(S.vscreen_ownership_the_screen_was_released_the, app)
@@ -105,8 +125,7 @@ object VScreenOwnership {
             }
         }
         if (!moved && vs != null && onMain) return line // nothing changed: it stays with the user
-        _given.update { it - pkg }
-        runCatching { ctx.getSystemService(android.app.NotificationManager::class.java)?.cancel(nudgeId(pkg)) }
+        drop(pkg)
         // 2.0.2-beta1: the app may come back turned (the user watched landscape on the main screen): the screen's
         // rotation is read again now, like `handoff in` does, not at the agent's next action.
         if (moved) runCatching { BackgroundOperation.currentDisplay()?.let { d -> BackgroundOperation.syncRotation(d); d.requestFreshFrame() } }
@@ -163,6 +182,7 @@ object VScreenOwnership {
         val had = _given.value
         if (had.isEmpty() && lastOnScreen.isEmpty()) return
         _given.value = emptyMap()
+        missing.clear()
         synchronized(this) { lastOnScreen = emptyMap() }
         synchronized(bothSaid) { bothSaid.clear() }
         val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
@@ -231,10 +251,12 @@ object VScreenOwnership {
             }
         }
         // A handed-over task back on our screen by another way (the agent's handoff in, recents): it is the agent's again.
-        for (g in _given.value.values) if (g.taskId in onScreen) {
-            _given.update { it - g.pkg }
-            runCatching { ctx.getSystemService(android.app.NotificationManager::class.java)?.cancel(nudgeId(g.pkg)) }
-            com.kilon.agentvscreen.ui.Overlay.refresh()
+        for (g in _given.value.values) if (g.taskId in onScreen) drop(g.pkg)
+        // Swiped away, closed or stopped on the main screen: nobody has it any more. The agent hears it as a hand-back
+        // with nothing in it, or it would wait for one that never comes (#161).
+        for (g in _given.value.values) {
+            if (g.taskId in mainIds || onMain(g.taskId) != false) missing.remove(g.pkg)
+            else if (Clock.monoMs() - missing.getOrPut(g.pkg) { Clock.monoMs() } >= GONE_MS) handBack(ctx, g.pkg, "closed")
         }
         lastOnScreen = onScreen
         lastMain = mainIds

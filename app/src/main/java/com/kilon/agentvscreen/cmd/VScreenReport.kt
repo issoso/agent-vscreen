@@ -557,7 +557,7 @@ internal fun VScreenOffloadHandler.snapshot(d: VScreenDisplay, freshMs: Long = 1
         val items: List<VScreenOcr.Item>? = if (fv == null) null else {
             // Result fields need the exact frame, even for a one-digit change below the page threshold.
             (if (fields) null else VScreenPerception.readingFor(d.displayId, fv.first, fv.second))?.let { reused = true; it.items }
-                ?: runCatching { VScreenOcr.recognize(d.displayId, fv.first, fv.second, accurate = VScreenOcr.accurateEnabled(), exactFrame = fields) }
+                ?: runCatching { VScreenOcr.recognize(d.displayId, fv.first, fv.second, accurate = VScreenOcr.accurateEnabled(), exactFrame = fields, by = "reply ${attempt + 1}") }
                     .getOrElse { t -> VScreenOcr.Result(emptyList(), d.displayId, fv.second, 0L, "${t.javaClass.simpleName}: ${t.message}") }
                     .also { r -> problem = r.error?.let { e -> VScreenOcr.downLine(e) }; fellBack = r.fallback }
                     .takeIf { it.error == null }?.let { r ->
