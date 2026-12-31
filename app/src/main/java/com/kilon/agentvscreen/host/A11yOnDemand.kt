@@ -399,6 +399,8 @@ object A11yOnDemand {
                     }
                     if (isEnabled(app) && !neededCheck() && privilegeReady()) {
                         disableIfIdle(app, why)
+                    } else if (isEnabled(app) && !neededCheck()) {
+                        pendingDisableCleanup.set(true)
                     }
                 }
             } finally {

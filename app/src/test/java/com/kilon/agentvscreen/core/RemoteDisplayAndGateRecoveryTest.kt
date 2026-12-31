@@ -5,6 +5,7 @@ import com.kilon.agentvscreen.I18n
 import com.kilon.agentvscreen.api.ApiConfig
 import com.kilon.agentvscreen.api.ApiServer
 import com.kilon.agentvscreen.host.AppLogger
+import com.kilon.agentvscreen.host.HostService
 import com.kilon.agentvscreen.host.Privileged
 import com.kilon.agentvscreen.host.RootBackend
 import org.junit.After
@@ -49,6 +50,7 @@ class RemoteDisplayAndGateRecoveryTest {
         VScreenRemoteDisplay.resetStuckForTest()
         RootBackend.resetForTest(clearAppCtx = true)
         Privileged.setViaForTest(Privileged.Via.SHIZUKU)
+        HostService.setAliveForTest(false)
     }
 
     @After
@@ -56,6 +58,7 @@ class RemoteDisplayAndGateRecoveryTest {
         VScreenRemoteDisplay.resetStuckForTest()
         RootBackend.resetForTest(clearAppCtx = true)
         Privileged.setViaForTest(Privileged.Via.SHIZUKU)
+        HostService.setAliveForTest(false)
     }
 
     private fun freePort(): Int = ServerSocket().use { it.bind(InetSocketAddress("127.0.0.1", 0)); it.localPort }
@@ -227,13 +230,19 @@ class RemoteDisplayAndGateRecoveryTest {
         try {
             val port = ss.localPort
             srv.setGateStateForTest(ss, port, viaGate = true)
+            HostService.setAliveForTest(true)
 
             // Even with a real listening ServerSocket on 127.0.0.1:port, usingGate=true MUST NOT fall through to TCP:
             srv.gateStatusProbeForTest = { null }
             assertFalse("null gateStatus must return false without TCP fallthrough", srv.reachable())
 
             srv.gateStatusProbeForTest = { """{"port":$port,"beat_stale":true}""" }
-            assertFalse("stale Gate heartbeat must return false", srv.reachable())
+            assertFalse("stale Gate heartbeat while HostService is alive must return false", srv.reachable())
+
+            // When HostService is asleep (!isAlive), expected stale beat must NOT churn/rebind on resume:
+            HostService.setAliveForTest(false)
+            assertTrue("stale Gate heartbeat while HostService is asleep should remain reachable", srv.reachable())
+            HostService.setAliveForTest(true)
 
             srv.gateStatusProbeForTest = { """{"port":${port + 1},"beat_stale":false}""" }
             assertFalse("mismatched Gate port must return false", srv.reachable())
@@ -293,7 +302,7 @@ class RemoteDisplayAndGateRecoveryTest {
                 assertFalse(gate.statusJson().getBoolean("beat_stale"))
                 assertTrue(
                     "Expected fallback WakeReceiver broadcast after start-foreground-service failure",
-                    cmds.any { it == listOf("am", "broadcast", "-a", "com.kilon.agentvscreen.WAKE", "-n", "com.kilon.agentvscreen/.host.WakeReceiver") },
+                    cmds.any { it == listOf("am", "broadcast", "-a", "com.kilon.agentvscreen.WAKE", "-n", "com.kilon.agentvscreen/com.kilon.agentvscreen.host.WakeReceiver") },
                 )
             } finally {
                 gate.stop()
@@ -322,7 +331,7 @@ class RemoteDisplayAndGateRecoveryTest {
                 assertTrue("Delayed fallback broadcast beat must succeed wake", gate.ensureAwake())
                 assertEquals(
                     1,
-                    cmds.count { it == listOf("am", "broadcast", "-a", "com.kilon.agentvscreen.WAKE", "-n", "com.kilon.agentvscreen/.host.WakeReceiver") },
+                    cmds.count { it == listOf("am", "broadcast", "-a", "com.kilon.agentvscreen.WAKE", "-n", "com.kilon.agentvscreen/com.kilon.agentvscreen.host.WakeReceiver") },
                 )
             } finally {
                 gate.stop()

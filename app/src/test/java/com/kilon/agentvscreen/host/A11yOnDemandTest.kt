@@ -1033,6 +1033,12 @@ class A11yOnDemandTest {
         A11yOnDemand.cleanupStaleOnStartAsync(app, "after_finish", waitPrivMs = 50L)
         synchronized(threads) { threads.toList() }.forEach { it.join(3_000) }
         assertEquals("Subsequent recovery after completion must run", 2, workersSpawned.get())
+
+        // If waitPrivMs expires while privilege is still not ready, mark pendingDisableCleanup for later recovery flush.
+        A11yOnDemand.privilegeReady = { false }
+        A11yOnDemand.cleanupStaleOnStartAsync(app, "priv_timeout", waitPrivMs = 10L)
+        synchronized(threads) { threads.toList() }.forEach { it.join(3_000) }
+        assertTrue("Expired startup recovery wait must set pendingDisableCleanup", A11yOnDemand.hasPendingDisableCleanupForTest())
     }
 
     @Test
@@ -1047,9 +1053,18 @@ class A11yOnDemandTest {
         app.getSharedPreferences("agent_vscreen", android.content.Context.MODE_PRIVATE)
             .edit().putBoolean("a11y_on_demand", true).commit()
 
-        // 1) Simulate post-NOT_CONNECTED `done`: display is gone (liveDisplayOverrideForTest = false),
-        //    ownerSessionId differs, idle was stuck false, and privilege is momentarily NOT ready.
+        // 1) Negative guard: onTaskFinished("s1") MUST NOT flip idle=true while another owner ("other-sess") has an active turn.
+        BackgroundOperation.liveDisplayOverrideForTest = true
+        BackgroundOperation.onTaskStarted("other-sess")
+        BackgroundOperation.updateStateForTest { it.copy(enabled = true, ownerSessionId = "other-sess", idle = false, takeoverSessionId = null) }
+        BackgroundOperation.onTaskFinished("s1")
+        assertFalse("onTaskFinished(s1) must NOT prematurely flip idle=true while other-sess turn is active", BackgroundOperation.state.value.idle)
+        assertTrue(BackgroundOperation.isAccessibilityNeeded())
+
+        // End other-sess turn, then simulate post-NOT_CONNECTED `done`: display is gone (liveDisplayOverrideForTest = false),
+        // ownerSessionId differs, idle was stuck false, and privilege is momentarily NOT ready.
         BackgroundOperation.liveDisplayOverrideForTest = false
+        BackgroundOperation.onTaskFinished("other-sess")
         BackgroundOperation.updateStateForTest { it.copy(enabled = true, ownerSessionId = "other-sess", idle = false, takeoverSessionId = null) }
         BackgroundOperation.onTaskFinished("s1")
 

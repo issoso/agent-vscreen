@@ -967,7 +967,7 @@ internal class Gate(
                 val appPkg = pkg
                 if (fallbackSent || appPkg.isBlank()) return
                 fallbackSent = true
-                val fb = listOf("am", "broadcast", "-a", "com.kilon.agentvscreen.WAKE", "-n", "$appPkg/.host.WakeReceiver")
+                val fb = listOf("am", "broadcast", "-a", "com.kilon.agentvscreen.WAKE", "-n", "$appPkg/com.kilon.agentvscreen.host.WakeReceiver")
                 val rc = runCatching { shell.run(fb, SHELL_TIMEOUT_MS) }.getOrElse {
                     logWarn("wake fallback broadcast exception: ${it.message}")
                     -1

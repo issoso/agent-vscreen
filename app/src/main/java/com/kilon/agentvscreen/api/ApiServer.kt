@@ -471,7 +471,7 @@ class ApiServer(private val ctx: Context) {
             val json = runCatching { JSONObject(raw) }.getOrNull() ?: return false
             val gatePort = json.optInt("port", 0)
             val stale = json.optBoolean("beat_stale", false)
-            return gatePort == p && !stale
+            return gatePort == p && !(stale && com.kilon.agentvscreen.host.HostService.isAlive)
         }
         // Detached from Gate while privileged backend is ready: mark unreachable so heal() re-attaches via Gate.
         if (com.kilon.agentvscreen.host.Privileged.isReady()) return false
