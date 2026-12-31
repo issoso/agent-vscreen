@@ -69,6 +69,8 @@ class A11yOnDemandTest {
         Heal.connectWaitMsForTest = 10L
         Heal.restartSleepMsForTest = 0L
         Heal.connectedCheckForTest = null
+        BackgroundOperation.stopAndRelease("test setup")
+        while (BackgroundOperation.holding() > 0) BackgroundOperation.hold(false)
         BackgroundOperation.liveDisplayOverrideForTest = null
         RootBackend.resetForTest(clearAppCtx = true)
         Privileged.setViaForTest(Privileged.Via.SHIZUKU)
@@ -89,6 +91,7 @@ class A11yOnDemandTest {
         Heal.restartSleepMsForTest = null
         Heal.connectedCheckForTest = null
         BackgroundOperation.stopAndRelease("test teardown")
+        while (BackgroundOperation.holding() > 0) BackgroundOperation.hold(false)
         BackgroundOperation.liveDisplayOverrideForTest = null
         BackgroundOperation.updateStateForTest { prevBgState }
         VScreenShell.runner = prevShellRunner
