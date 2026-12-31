@@ -57,6 +57,7 @@ internal object VScreenRemoteDisplay {
     // keep theirs; past MAX_CALL_THREADS a new call fails as "not responding" at once instead of adding threads.
     private const val MAX_CALL_THREADS = 16
     private const val MAX_EXEC_THREADS = 8
+    private const val MAX_KEY_THREADS = 4
     private val pool = java.util.concurrent.ThreadPoolExecutor(0, MAX_CALL_THREADS, 30L, TimeUnit.SECONDS,
         java.util.concurrent.SynchronousQueue()) { r -> Thread(r, "vscreen-call").apply { isDaemon = true } }
     /** Dedicated bounded pool for subprocess `exec` so slow shell commands never starve Binder IPC or Gate beats. */
@@ -65,6 +66,13 @@ internal object VScreenRemoteDisplay {
     /** Dedicated lightweight pool for Gate heartbeats, status probes, and config so slow IPC never causes HTTP 503. */
     private val gatePool = java.util.concurrent.ThreadPoolExecutor(0, 4, 30L, TimeUnit.SECONDS,
         java.util.concurrent.SynchronousQueue()) { r -> Thread(r, "vscreen-gate-ipc").apply { isDaemon = true } }
+    /** Dedicated bounded pool for key/combo/text injection so screen-off InputDispatcher stalls never wedge Binder IPC. */
+    private val keyPool = java.util.concurrent.ThreadPoolExecutor(0, MAX_KEY_THREADS, 30L, TimeUnit.SECONDS,
+        java.util.concurrent.SynchronousQueue()) { r -> Thread(r, "vscreen-key").apply { isDaemon = true } }
+
+    internal const val INJECT_KEY_EXTRA_MS = 6_000L
+    internal fun injectComboExtraMs(modCount: Int): Long = (modCount.coerceAtLeast(1) * 10_000L + 6_000L).coerceAtMost(26_000L)
+    internal fun injectTextExtraMs(length: Int): Long = (length.coerceIn(0, 60) * 250L + 5_000L).coerceAtMost(20_000L)
 
     private val stuckLock = Any()
     @Volatile private var stuckSince = Long.MIN_VALUE
@@ -92,11 +100,12 @@ internal object VScreenRemoteDisplay {
         controlMs: Long? = null,
         isolateStuck: Boolean = false,
         gateLane: Boolean = false,
+        keyLane: Boolean = false,
         block: () -> T,
     ): T {
         val limit = controlMs ?: (CALL_TIMEOUT_MS + extraMs)
         if (limit <= 0L) throw TimeoutException("$what: deadline expired")
-        val trackStuck = controlMs == null && !isolateStuck
+        val trackStuck = controlMs == null && !isolateStuck && !keyLane
         if (trackStuck) {
             val since = stuckSince
             if (since != Long.MIN_VALUE) {
@@ -107,6 +116,7 @@ internal object VScreenRemoteDisplay {
         val targetPool = when {
             gateLane -> gatePool
             isolateStuck -> execPool
+            keyLane -> keyPool
             else -> pool
         }
         val submitAt = Clock.monoMs()
@@ -642,6 +652,7 @@ internal object VScreenRemoteDisplay {
         bound: IBinder? = null,
         controlMs: Long? = null,
         gateLane: Boolean = false,
+        keyLane: Boolean = false,
         read: (Parcel) -> T,
     ): Result<T> = runCatching {
         val b = bound ?: service(when (code) {
@@ -652,7 +663,7 @@ internal object VScreenRemoteDisplay {
             else -> "call:$code"
         }).getOrThrow()
         if (bound != null && (bound !== binder || !bound.isBinderAlive)) throw fault(S.vscreen_remote_display_disconnected)
-        timed("call $code", extraMs = extraMs, controlMs = controlMs, gateLane = gateLane) {
+        timed("call $code", extraMs = extraMs, controlMs = controlMs, gateLane = gateLane, keyLane = keyLane) {
             val data = Parcel.obtain(); val reply = Parcel.obtain()
             try {
                 data.writeInterfaceToken(VScreenDisplayService.DESCRIPTOR)
@@ -717,15 +728,30 @@ internal object VScreenRemoteDisplay {
 
     /** Key event with the display id set (reaches a display with its own focus). */
     fun injectKey(displayId: Int, keyCode: Int, longPress: Boolean = false, epoch: Long = Control.wireEpoch()): Result<Boolean> =
-        call(VScreenDisplayService.INJECT_KEY, { it.writeInt(displayId); it.writeInt(keyCode); it.writeInt(if (longPress) 1 else 0); it.writeLong(epoch) }) { it.readInt() != 0 }
+        call(
+            VScreenDisplayService.INJECT_KEY,
+            { it.writeInt(displayId); it.writeInt(keyCode); it.writeInt(if (longPress) 1 else 0); it.writeLong(epoch) },
+            extraMs = if (longPress) 8_000L else INJECT_KEY_EXTRA_MS,
+            keyLane = true,
+        ) { it.readInt() != 0 }
 
     /** 1.4.0-beta13: a key with modifier keys held (see VScreenDisplayService.injectCombo). */
     fun injectCombo(displayId: Int, keyCode: Int, mods: List<Int>, epoch: Long = Control.wireEpoch()): Result<Boolean> =
-        call(VScreenDisplayService.INJECT_COMBO, { it.writeInt(displayId); it.writeInt(keyCode); it.writeInt(mods.size); mods.forEach { m -> it.writeInt(m) }; it.writeLong(epoch) }) { it.readInt() != 0 }
+        call(
+            VScreenDisplayService.INJECT_COMBO,
+            { it.writeInt(displayId); it.writeInt(keyCode); it.writeInt(mods.size); mods.forEach { m -> it.writeInt(m) }; it.writeLong(epoch) },
+            extraMs = injectComboExtraMs(mods.size),
+            keyLane = true,
+        ) { it.readInt() != 0 }
 
     /** 1.2: characters typed as key events on [displayId] (ASCII; see VScreenDisplayService.injectText). */
     fun injectText(displayId: Int, text: String, epoch: Long = Control.wireEpoch()): Result<Boolean> =
-        call(VScreenDisplayService.INJECT_TEXT, { it.writeInt(displayId); it.writeString(text); it.writeLong(epoch) }) { it.readInt() != 0 }
+        call(
+            VScreenDisplayService.INJECT_TEXT,
+            { it.writeInt(displayId); it.writeString(text); it.writeLong(epoch) },
+            extraMs = injectTextExtraMs(text.length),
+            keyLane = true,
+        ) { it.readInt() != 0 }
 
     /** Finger drag (or tap when start == end) on [displayId]; see VScreenDisplayService.injectDrag. */
     fun injectDrag(displayId: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int, holdMs: Int, epoch: Long = Control.wireEpoch()): Result<Boolean> =

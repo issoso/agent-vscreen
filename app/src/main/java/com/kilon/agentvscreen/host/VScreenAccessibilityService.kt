@@ -82,6 +82,9 @@ class VScreenAccessibilityService : AccessibilityService() {
             return true
         }
 
+        @Volatile internal var nodeDisplayIdOverrideForTest: ((AccessibilityNodeInfo) -> Int?)? = null
+        @Volatile internal var performActionOverrideForTest: ((AccessibilityNodeInfo, Int, Bundle?) -> Boolean)? = null
+
         /**
          * 2.0.0-beta6 (6.9 / 6.10 #3): pre-action check shared by [setNodeText] and [com.kilon.agentvscreen.core.A11yTree.Snapshot.scrollForward].
          * Refuses display 0, unknown display, and our own package; writes [Audit.security] on refusal.
@@ -89,7 +92,7 @@ class VScreenAccessibilityService : AccessibilityService() {
         internal fun verifyNodeForAction(node: AccessibilityNodeInfo, actionName: String): Boolean {
             val own = instance?.applicationContext?.packageName ?: com.kilon.agentvscreen.BuildConfig.APPLICATION_ID
             val w = runCatching { node.window }.getOrNull()
-            val dId = runCatching { w?.displayId }.getOrNull()
+            val dId = nodeDisplayIdOverrideForTest?.invoke(node) ?: runCatching { w?.displayId }.getOrNull()
             val nPkg = runCatching { node.packageName?.toString() }.getOrNull()
             val rPkg = runCatching { w?.root?.packageName?.toString() }.getOrNull()
             if (!canPerformActionOn(dId, nPkg, rPkg, own)) {
@@ -190,5 +193,16 @@ class VScreenAccessibilityService : AccessibilityService() {
     fun pasteIntoNode(node: AccessibilityNodeInfo): Boolean {
         if (!verifyNodeForAction(node, "ACTION_PASTE")) return false
         return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+    }
+
+    /**
+     * 2.1.1: submit the focused input box via IME Enter action (API 30+). Needs no KeyEvent injection,
+     * avoiding screen-off InputDispatcher stalls (10s+ on HyperOS/Android).
+     */
+    fun imeEnterNode(node: AccessibilityNodeInfo): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        if (!verifyNodeForAction(node, "ACTION_IME_ENTER")) return false
+        val actionId = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+        return performActionOverrideForTest?.invoke(node, actionId, null) ?: node.performAction(actionId)
     }
 }

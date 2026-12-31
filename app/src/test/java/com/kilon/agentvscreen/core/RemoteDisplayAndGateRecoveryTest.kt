@@ -1,13 +1,19 @@
 package com.kilon.agentvscreen.core
 
 import android.os.Binder
+import android.view.accessibility.AccessibilityNodeInfo
+import com.kilon.agentvscreen.BuildConfig
 import com.kilon.agentvscreen.I18n
 import com.kilon.agentvscreen.api.ApiConfig
 import com.kilon.agentvscreen.api.ApiServer
+import com.kilon.agentvscreen.cmd.buildStepProgress
+import com.kilon.agentvscreen.cmd.shouldAttemptInChainReconnect
 import com.kilon.agentvscreen.host.AppLogger
+import com.kilon.agentvscreen.host.Audit
 import com.kilon.agentvscreen.host.HostService
 import com.kilon.agentvscreen.host.Privileged
 import com.kilon.agentvscreen.host.RootBackend
+import com.kilon.agentvscreen.host.VScreenAccessibilityService
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +22,7 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -48,6 +55,9 @@ class RemoteDisplayAndGateRecoveryTest {
         ApiConfig.init(app)
         Privileged.init(app)
         VScreenRemoteDisplay.resetStuckForTest()
+        VScreenTyping.a11yKeyTestHook = null
+        VScreenAccessibilityService.nodeDisplayIdOverrideForTest = null
+        VScreenAccessibilityService.performActionOverrideForTest = null
         RootBackend.resetForTest(clearAppCtx = true)
         Privileged.setViaForTest(Privileged.Via.SHIZUKU)
         HostService.setAliveForTest(false)
@@ -56,6 +66,9 @@ class RemoteDisplayAndGateRecoveryTest {
     @After
     fun tearDown() {
         VScreenRemoteDisplay.resetStuckForTest()
+        VScreenTyping.a11yKeyTestHook = null
+        VScreenAccessibilityService.nodeDisplayIdOverrideForTest = null
+        VScreenAccessibilityService.performActionOverrideForTest = null
         RootBackend.resetForTest(clearAppCtx = true)
         Privileged.setViaForTest(Privileged.Via.SHIZUKU)
         HostService.setAliveForTest(false)
@@ -362,5 +375,171 @@ class RemoteDisplayAndGateRecoveryTest {
                 gate.stop()
             }
         }
+    }
+
+    // ── 5. VScreenRemoteDisplay keyLane isolation & key/combo/text timeout budgets ──
+
+    @Test
+    fun keyLaneUsesDedicatedPoolNeverTripsStuckLatchAndEnforcesBudgetBounds() {
+        assertEquals(6_000L, VScreenRemoteDisplay.INJECT_KEY_EXTRA_MS)
+        assertEquals(16_000L, VScreenRemoteDisplay.injectComboExtraMs(0))
+        assertEquals(16_000L, VScreenRemoteDisplay.injectComboExtraMs(1))
+        assertEquals(26_000L, VScreenRemoteDisplay.injectComboExtraMs(2))
+        assertEquals(26_000L, VScreenRemoteDisplay.injectComboExtraMs(5))
+        assertEquals(5_000L, VScreenRemoteDisplay.injectTextExtraMs(0))
+        assertEquals(10_000L, VScreenRemoteDisplay.injectTextExtraMs(20))
+        assertEquals(20_000L, VScreenRemoteDisplay.injectTextExtraMs(60))
+        assertEquals(20_000L, VScreenRemoteDisplay.injectTextExtraMs(200))
+
+        val mono = AtomicLong(2_000L)
+        Clock.withSourcesForTest(mono = { mono.get() }, wall = { 1_700_000_000_000L }) {
+            // 1) keyLane call with INJECT_KEY_EXTRA_MS runs on dedicated vscreen-key pool and survives > CALL_TIMEOUT_MS mono time.
+            var workerThreadName = ""
+            val keyRes = VScreenRemoteDisplay.timed(
+                "slow-key-enter",
+                extraMs = VScreenRemoteDisplay.INJECT_KEY_EXTRA_MS,
+                keyLane = true,
+            ) {
+                workerThreadName = Thread.currentThread().name
+                mono.addAndGet(VScreenRemoteDisplay.CALL_TIMEOUT_MS + 1_500L)
+                "key-ok"
+            }
+            assertEquals("key-ok", keyRes)
+            assertEquals("vscreen-key", workerThreadName)
+            assertFalse(VScreenRemoteDisplay.isStuckForTest())
+
+            // 2) A timed-out keyLane call MUST NOT latch stuckSince, and normal-lane calls must keep succeeding immediately.
+            val keyEntered = CountDownLatch(1)
+            val releaseKey = CountDownLatch(1)
+            val keyDone = CountDownLatch(1)
+            try {
+                VScreenRemoteDisplay.timed(
+                    "wedged-key-combo",
+                    extraMs = -(VScreenRemoteDisplay.CALL_TIMEOUT_MS - 40L),
+                    keyLane = true,
+                ) {
+                    keyEntered.countDown()
+                    try {
+                        releaseKey.await(5, TimeUnit.SECONDS)
+                    } finally {
+                        keyDone.countDown()
+                    }
+                }
+                fail("Expected ServiceFault on keyLane timeout")
+            } catch (_: ServiceFault) {
+                // expected
+            }
+            try {
+                assertTrue(keyEntered.await(2, TimeUnit.SECONDS))
+                assertFalse("keyLane timeout must NEVER latch stuckSince", VScreenRemoteDisplay.isStuckForTest())
+                mono.addAndGet(VScreenRemoteDisplay.CALL_TIMEOUT_MS + 2_000L)
+                assertEquals("normal-ok", VScreenRemoteDisplay.timed("follow-up-act") { "normal-ok" })
+            } finally {
+                releaseKey.countDown()
+                assertTrue(keyDone.await(3, TimeUnit.SECONDS))
+            }
+        }
+    }
+
+    // ── 6. VScreenTyping.tryA11yKey & VScreenAccessibilityService.imeEnterNode ──
+
+    @Test
+    fun tryA11yKeyAndImeEnterNodeHonorDisplayAndPackageGuards() {
+        Audit.init(app)
+        // 1) Refuses displayId <= 0 and unsupported keys.
+        assertFalse(VScreenTyping.tryA11yKey(0, "enter"))
+        assertFalse(VScreenTyping.tryA11yKey(-1, "ctrl+a"))
+        assertFalse(VScreenTyping.tryA11yKey(2, "back"))
+        assertFalse(VScreenTyping.tryA11yKey(2, "tab"))
+
+        // 2) Disconnected a11y service cleanly falls back to false for all supported keys.
+        for (k in listOf("enter", "return", "numpad_enter", "ctrl+a", "control+a", " ENTER ", " CTRL+A ")) {
+            assertFalse("Disconnected a11y must fall back for $k", VScreenTyping.tryA11yKey(2, k))
+        }
+
+        // 3) Test hook seam intercepts cleanly and resets in tearDown.
+        val seen = mutableListOf<Triple<Int, String, Pair<Int, Int>?>>()
+        VScreenTyping.a11yKeyTestHook = { dId, key, at ->
+            seen += Triple(dId, key, at)
+            key == "enter"
+        }
+        assertTrue(VScreenTyping.tryA11yKey(3, "enter", 10 to 20))
+        assertFalse(VScreenTyping.tryA11yKey(3, "back", null))
+        assertEquals(listOf(Triple(3, "enter", 10 to 20), Triple(3, "back", null)), seen)
+        VScreenTyping.a11yKeyTestHook = null
+
+        // 4) Robolectric VScreenAccessibilityService.imeEnterNode: virtual display allow vs display-0 & own-package block.
+        val svc = Robolectric.buildService(VScreenAccessibilityService::class.java).get()
+        val performed = AtomicInteger(0)
+        var lastActionId = -1
+        VScreenAccessibilityService.performActionOverrideForTest = { _, actionId, _ ->
+            performed.incrementAndGet()
+            lastActionId = actionId
+            true
+        }
+
+        val virtualNode = AccessibilityNodeInfo.obtain()
+        val display0Node = AccessibilityNodeInfo.obtain()
+        val ownPkgNode = AccessibilityNodeInfo.obtain()
+        try {
+            virtualNode.packageName = "com.microsoft.bing"
+            display0Node.packageName = "com.microsoft.bing"
+            ownPkgNode.packageName = BuildConfig.APPLICATION_ID
+
+            VScreenAccessibilityService.nodeDisplayIdOverrideForTest = { n ->
+                when {
+                    n === display0Node -> 0
+                    else -> 2
+                }
+            }
+
+            assertTrue("Virtual display external node must allow ACTION_IME_ENTER", svc.imeEnterNode(virtualNode))
+            assertEquals(1, performed.get())
+            assertEquals(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id, lastActionId)
+
+            assertFalse("Display 0 node must be blocked", svc.imeEnterNode(display0Node))
+            assertEquals("Blocked display 0 node must not execute action", 1, performed.get())
+
+            assertFalse("Own package node on virtual display must be blocked", svc.imeEnterNode(ownPkgNode))
+            assertEquals("Blocked own-package node must not execute action", 1, performed.get())
+            assertTrue(Audit.tail(10).any { it.optString("what") == "a11y_action_blocked" })
+        } finally {
+            @Suppress("DEPRECATION")
+            virtualNode.recycle()
+            @Suppress("DEPRECATION")
+            display0Node.recycle()
+            @Suppress("DEPRECATION")
+            ownPkgNode.recycle()
+        }
+    }
+
+    // ── 7. VScreenAct in-chain reconnect guard & structured step_progress ──
+
+    @Test
+    fun inChainReconnectGuardAndStepProgressPayload() {
+        assertTrue(shouldAttemptInChainReconnect("NOT_CONNECTED", serviceConnected = false, cancelled = false, alreadyRetried = false))
+        assertFalse("Never retry timeout when service is still connected", shouldAttemptInChainReconnect("NOT_CONNECTED", serviceConnected = true, cancelled = false, alreadyRetried = false))
+        assertFalse(shouldAttemptInChainReconnect("TIMEOUT", serviceConnected = false, cancelled = false, alreadyRetried = false))
+        assertFalse(shouldAttemptInChainReconnect("NOT_CONNECTED", serviceConnected = false, cancelled = true, alreadyRetried = false))
+        assertFalse(shouldAttemptInChainReconnect("NOT_CONNECTED", serviceConnected = false, cancelled = false, alreadyRetried = true))
+
+        val prog = buildStepProgress(
+            completedSteps = 2,
+            totalSteps = 4,
+            failedStepLabel = "3",
+            remainingSteps = listOf("key enter", "wait 2"),
+        )
+        assertEquals(2, prog.getInt("completed_steps"))
+        assertEquals("3", prog.getString("failed_step"))
+        assertEquals(4, prog.getInt("total_steps"))
+        val rem = prog.getJSONArray("remaining_steps")
+        assertEquals(2, rem.length())
+        assertEquals("key enter", rem.getString(0))
+        assertEquals("wait 2", rem.getString(1))
+        assertEquals("key enter; wait 2", prog.getString("resume_steps"))
+
+        val emptyProg = buildStepProgress(2, 2, "2", emptyList())
+        assertEquals(0, emptyProg.getJSONArray("remaining_steps").length())
+        assertFalse("Empty remainingSteps must omit resume_steps", emptyProg.has("resume_steps"))
     }
 }

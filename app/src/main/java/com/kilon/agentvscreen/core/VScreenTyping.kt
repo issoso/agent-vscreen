@@ -157,6 +157,34 @@ object VScreenTyping {
         return runCatching { focusedEditable(displayId, tappedAt) != null }.getOrDefault(false)
     }
 
+    @Volatile internal var a11yKeyTestHook: ((Int, String, Pair<Int, Int>?) -> Boolean)? = null
+
+    /**
+     * 2.1.1: fast-path `enter` / `ctrl+a` through the focused editable node's Accessibility actions
+     * so screen-off InputDispatcher KeyEvent stalls cannot time out or wedge Binder IPC.
+     */
+    fun tryA11yKey(displayId: Int, key: String, tappedAt: Pair<Int, Int>? = null): Boolean {
+        a11yKeyTestHook?.let { return it(displayId, key, tappedAt) }
+        if (displayId <= android.view.Display.DEFAULT_DISPLAY) return false
+        val k = key.trim().lowercase()
+        val isEnter = k == "enter" || k == "return" || k == "numpad_enter"
+        val isSelectAll = k == "ctrl+a" || k == "control+a"
+        if (!isEnter && !isSelectAll) return false
+        val svc = VScreenAccessibilityService.getInstance() ?: return false
+        if (BackgroundOperation.nodeRoots(displayId).isEmpty()) return false
+        val node = runCatching { focusedEditable(displayId, tappedAt) }.getOrNull() ?: return false
+        Control.admitInput()
+        return if (isEnter) {
+            runCatching { svc.imeEnterNode(node) }.getOrDefault(false)
+        } else {
+            val len = if (node.isPassword) (node.text?.length ?: 0) else fieldText(node).length
+            runCatching {
+                if (len > 0) svc.selectInNode(node, len)
+                else svc.selectInNode(node, 0) || VScreenAccessibilityService.verifyNodeForAction(node, "ACTION_SET_SELECTION")
+            }.getOrDefault(false)
+        }
+    }
+
     /** The field that has input focus now, as "id@l,t,r,b" (null: none / not visible to accessibility). */
     fun focusedFieldKey(displayId: Int): String? = runCatching {
         focusedEditable(displayId)?.let { n -> val b = Rect().also { n.getBoundsInScreen(it) }; "${n.viewIdResourceName}@${b.left},${b.top},${b.right},${b.bottom}" }

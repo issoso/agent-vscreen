@@ -1096,4 +1096,71 @@ class A11yOnDemandTest {
         assertFalse("Must abort sleep when mode changed to ON", ServiceControl.shouldProceedAfterA11yCleanup(gen, ServiceControl.State.ON, alive = false, a11yNeeded = false))
         assertFalse("Must abort sleep when sleepGen advanced", ServiceControl.shouldProceedAfterA11yCleanup(gen + 1L, ServiceControl.State.HIDDEN, alive = false, a11yNeeded = false))
     }
+
+    @Test
+    fun interleavedLookActAndKeysKeepA11yEnabledUntilDone() {
+        var currentList = "null"
+        var connected = false
+        val enableCalls = AtomicInteger(0)
+        val disableCalls = AtomicInteger(0)
+
+        A11yOnDemand.privilegeReady = { true }
+        A11yOnDemand.connectedCheck = { connected }
+        A11yOnDemand.neededCheck = { BackgroundOperation.isAccessibilityNeeded() }
+        A11yOnDemand.shellRunner = { argv, _ ->
+            when {
+                argv.contentEquals(AccessibilityServicesList.getServicesCommand()) -> okRes(currentList)
+                argv.contentEquals(AccessibilityServicesList.getEnabledFlagCommand()) -> okRes(if (connected) "1" else "0")
+                argv[0] == "settings" && argv[1] == "put" && argv[3] == "enabled_accessibility_services" -> {
+                    currentList = argv[4]
+                    if (ownFull in currentList) enableCalls.incrementAndGet()
+                    okRes()
+                }
+                argv[0] == "settings" && argv[1] == "put" && argv[3] == "accessibility_enabled" && argv[4] == "1" -> {
+                    connected = true
+                    A11yOnDemand.onServiceConnected()
+                    okRes()
+                }
+                argv[0] == "settings" && argv[1] == "delete" && argv[3] == "enabled_accessibility_services" -> {
+                    currentList = "null"
+                    disableCalls.incrementAndGet()
+                    okRes()
+                }
+                argv[0] == "settings" && argv[1] == "put" && argv[3] == "accessibility_enabled" && argv[4] == "0" -> {
+                    connected = false
+                    A11yOnDemand.onServiceUnbound()
+                    okRes()
+                }
+                else -> okRes()
+            }
+        }
+
+        // Start session with live virtual display and active turn.
+        BackgroundOperation.liveDisplayOverrideForTest = true
+        BackgroundOperation.onTaskStarted("s1")
+        BackgroundOperation.updateStateForTest { it.copy(enabled = true, ownerSessionId = "s1", idle = false, takeoverSessionId = null) }
+        A11yOnDemand.setEnabled(app, true)
+
+        assertTrue(A11yOnDemand.ensureEnabled(app, "display_created", waitMs = 50L))
+        assertEquals(1, enableCalls.get())
+        assertEquals(0, disableCalls.get())
+
+        // Interleave passive look reads, act steps, and repeated key enter / ctrl+a actions throughout the session.
+        repeat(5) { idx ->
+            BackgroundOperation.finishPassiveRead("observer-$idx")
+            assertTrue("Turn s1 must remain active after observer look #$idx", BackgroundOperation.isAccessibilityNeeded())
+            assertTrue(A11yOnDemand.ensureEnabled(app, "act_step_$idx", waitMs = 50L))
+            assertTrue(A11yOnDemand.ensureEnabled(app, "key_ctrl_a_$idx", waitMs = 50L))
+            assertTrue(A11yOnDemand.ensureEnabled(app, "key_enter_$idx", waitMs = 50L))
+            assertEquals("A11y must only be enabled once across entire chain", 1, enableCalls.get())
+            assertEquals("A11y must never be disabled mid-session", 0, disableCalls.get())
+        }
+
+        // Session ends (`done` -> onTaskFinished + virtual display released): disable runs exactly once.
+        BackgroundOperation.liveDisplayOverrideForTest = false
+        BackgroundOperation.onTaskFinished("s1")
+        assertFalse(BackgroundOperation.isAccessibilityNeeded())
+        assertEquals(1, enableCalls.get())
+        assertEquals("A11y must disable exactly once after done", 1, disableCalls.get())
+    }
 }
