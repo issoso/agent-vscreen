@@ -1,7 +1,7 @@
 package com.kilon.agentvscreen.host
 
 import android.os.Binder
-import android.os.SystemClock
+import com.kilon.agentvscreen.I18n
 import com.kilon.agentvscreen.S
 import com.kilon.agentvscreen.api.AgentLedger
 import com.kilon.agentvscreen.api.ApiConfig
@@ -21,6 +21,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,10 +51,15 @@ class A11yOnDemandTest {
     @Before
     fun setUp() {
         AppLogger.init(app)
+        I18n.init(app)
         ApiConfig.init(app)
         Tokens.init(app)
         AgentLedger.init(app)
+        StrongConfirm.init(app)
+        Tailnet.init(app)
+        PublicAccess.init(app)
         ThermalGuard.init(app)
+        Privileged.init(app)
         BackgroundOperation.init(app)
         prevBgState = BackgroundOperation.state.value
         prevShellRunner = VScreenShell.runner
@@ -62,8 +68,9 @@ class A11yOnDemandTest {
         A11yHeal.resetForTest()
         Heal.connectWaitMsForTest = 10L
         Heal.restartSleepMsForTest = 0L
+        Heal.connectedCheckForTest = null
         BackgroundOperation.liveDisplayOverrideForTest = null
-        RootBackend.resetForTest()
+        RootBackend.resetForTest(clearAppCtx = true)
         Privileged.setViaForTest(Privileged.Via.SHIZUKU)
         Prefs.setServiceOn(app, true)
         Prefs.setBlocked(app, false)
@@ -80,11 +87,12 @@ class A11yOnDemandTest {
         A11yHeal.resetForTest()
         Heal.connectWaitMsForTest = null
         Heal.restartSleepMsForTest = null
+        Heal.connectedCheckForTest = null
         BackgroundOperation.stopAndRelease("test teardown")
         BackgroundOperation.liveDisplayOverrideForTest = null
         BackgroundOperation.updateStateForTest { prevBgState }
         VScreenShell.runner = prevShellRunner
-        RootBackend.resetForTest()
+        RootBackend.resetForTest(clearAppCtx = true)
         Privileged.setViaForTest(Privileged.Via.SHIZUKU)
         HostService.setAliveForTest(false)
     }
@@ -92,15 +100,15 @@ class A11yOnDemandTest {
     private fun okRes(stdout: String = "") = ShizukuManager.ProcessResult(0, stdout, "")
 
     private fun makeRootReady() {
-        Privileged.setViaForTest(Privileged.Via.ROOT)
         RootBackend.onBinder(Binder(), 2000, VScreenDisplayService.PROTOCOL)
+        Privileged.setViaForTest(Privileged.Via.ROOT)
         assertTrue(Privileged.isReady())
     }
 
-    // ── Defaults, toggles, canToggleOn, OFF→ON & ON→OFF ────────────────────
+    // ── Defaults, toggles, canToggleOn, isHiddenIdleCheck, OFF→ON & ON→OFF ──
 
     @Test
-    fun defaultsToOffAndCanToggleOnTruthTable() {
+    fun defaultsToOffCanToggleOnAndHiddenIdleCheckStates() {
         assertFalse(A11yOnDemand.isEnabled(app))
         assertFalse(A11yOnDemand.enabled.value)
 
@@ -108,6 +116,27 @@ class A11yOnDemandTest {
         assertTrue(A11yOnDemand.canToggleOn(privilegeReady = true, rootSleeping = false))
         assertTrue(A11yOnDemand.canToggleOn(privilegeReady = false, rootSleeping = true))
         assertTrue(A11yOnDemand.canToggleOn(privilegeReady = true, rootSleeping = true))
+
+        // R2-4: isHiddenIdleCheck returns true for HIDDEN & BLOCKED when HostService is not alive, false for ON or alive.
+        Prefs.setServiceOn(app, false)
+        Prefs.setBlocked(app, false)
+        HostService.setAliveForTest(false)
+        assertEquals(ServiceControl.State.HIDDEN, ServiceControl.now(app))
+        assertTrue(A11yOnDemand.isHiddenIdleCheck(app))
+
+        Prefs.setBlocked(app, true)
+        assertEquals(ServiceControl.State.BLOCKED, ServiceControl.now(app))
+        assertTrue(A11yOnDemand.isHiddenIdleCheck(app))
+
+        Prefs.setServiceOn(app, true)
+        Prefs.setBlocked(app, false)
+        assertEquals(ServiceControl.State.ON, ServiceControl.now(app))
+        assertFalse(A11yOnDemand.isHiddenIdleCheck(app))
+
+        Prefs.setServiceOn(app, false)
+        HostService.setAliveForTest(true)
+        assertFalse(A11yOnDemand.isHiddenIdleCheck(app))
+        HostService.setAliveForTest(false)
 
         val calls = mutableListOf<List<String>>()
         A11yOnDemand.shellRunner = { argv, _ -> calls += argv.toList(); okRes() }
@@ -121,7 +150,7 @@ class A11yOnDemandTest {
     }
 
     @Test
-    fun runtimeToggleOffToOnWithSleepingRootWakesDisablesAndResleepsAndOnToOffRestores() {
+    fun runtimeToggleOffToOnAndOnToOffWithSleepingRootHealsSynchronouslyBeforeResleep() {
         // Configure ON-DEMAND service mode (HIDDEN) with Root sleeping.
         Prefs.setServiceOn(app, false)
         Prefs.setBlocked(app, false)
@@ -154,7 +183,7 @@ class A11yOnDemandTest {
             if (argv.contentEquals(AccessibilityServicesList.getServicesCommand())) okRes(ownFull) else okRes()
         }
 
-        // OFF -> ON while idle & Root sleeping: wakes Root, deletes & sets accessibility_enabled=0, then re-sleeps Root.
+        // 1) OFF -> ON while idle & Root sleeping: wakes Root, deletes & sets accessibility_enabled=0, then re-sleeps Root.
         A11yOnDemand.setEnabled(app, true)
         assertTrue(A11yOnDemand.isEnabled(app))
         assertEquals(1, wakeCount)
@@ -169,21 +198,62 @@ class A11yOnDemandTest {
             calls,
         )
 
-        // ON -> OFF while idle: opts out -> restores Accessibility via A11yHeal.want + maybeHeal.
-        makeRootReady()
-        val healCalls = mutableListOf<List<String>>()
-        VScreenShell.runner = { argv, _ ->
-            healCalls += argv.toList()
-            if (argv.contentEquals(AccessibilityServicesList.getServicesCommand())) okRes("null\n") else okRes()
-        }
+        // 2) R2-1: ON -> OFF while Root is sleeping MUST heal synchronously strictly BEFORE rootSleeper() runs!
+        //    Fail immediately if restoreAfterOptOutAsync dispatches onto A11yHeal.asyncRunner instead of healSync.
+        val order = mutableListOf<String>()
+        var a11yLive = false
+        rootSleeping = true
+        RootBackend.stop(sleeping = false)
+        RootBackend.onBinder(Binder(), 2000, VScreenDisplayService.PROTOCOL)
+        Privileged.setViaForTest(Privileged.Via.ROOT)
+        RootBackend.stop(sleeping = true)
+        assertTrue(Privileged.isRootSleeping())
+
+        A11yHeal.asyncRunner = { _, _ -> fail("restoreAfterOptOutAsync must use A11yHeal.healSync before rootSleeper") }
+        Heal.connectedCheckForTest = { a11yLive }
         A11yOnDemand.privilegeReady = { Privileged.isReady() }
         A11yOnDemand.isRootSleepingCheck = { Privileged.isRootSleeping() }
+        A11yOnDemand.rootWaker = { _, _ ->
+            order += "wake"
+            RootBackend.onBinder(Binder(), 2000, VScreenDisplayService.PROTOCOL)
+            Privileged.setViaForTest(Privileged.Via.ROOT)
+            rootSleeping = false
+            true
+        }
+        A11yOnDemand.rootSleeper = {
+            order += "sleep"
+            RootBackend.stop(sleeping = true)
+            rootSleeping = true
+        }
+        VScreenShell.runner = { argv, _ ->
+            assertFalse("Root must still be awake during opt-out heal write", rootSleeping)
+            assertTrue("Privileged must be ready during opt-out heal write", Privileged.isReady())
+            when {
+                argv.contentEquals(AccessibilityServicesList.getServicesCommand()) -> {
+                    order += "shell_get"
+                    okRes("null\n")
+                }
+                argv[1] == "put" && argv[3] == "enabled_accessibility_services" -> {
+                    order += "shell_put_list"
+                    assertEquals(ownFull, argv[4])
+                    okRes()
+                }
+                argv[1] == "put" && argv[3] == "accessibility_enabled" -> {
+                    order += "shell_put_flag"
+                    assertEquals("1", argv[4])
+                    a11yLive = true
+                    okRes()
+                }
+                else -> okRes()
+            }
+        }
 
         A11yOnDemand.setEnabled(app, false)
         assertFalse(A11yOnDemand.isEnabled(app))
         assertTrue(A11yHeal.wanted(app))
-        assertTrue(healCalls.any { it == listOf("settings", "put", "secure", "enabled_accessibility_services", ownFull) })
-        assertTrue(healCalls.any { it == listOf("settings", "put", "secure", "accessibility_enabled", "1") })
+        assertFalse("Opt-out heal must not trip a11y_blocked", A11yHeal.blocked(app))
+        assertTrue("Root should re-sleep after opt-out heal in HIDDEN idle mode", rootSleeping)
+        assertEquals(listOf("wake", "shell_get", "shell_put_list", "shell_put_flag", "sleep"), order)
     }
 
     // ── ensureEnabled: happy path, fast path, write-fail short-circuit, concurrent teardown ──
@@ -236,21 +306,44 @@ class A11yOnDemandTest {
         assertTrue(A11yOnDemand.ensureEnabled(app, "already_connected", waitMs = 500L))
         assertTrue(calls.isEmpty())
 
-        // 4) Write failure on cmds[0] short-circuits cmds[1] AND returns early without waiting waitMs (5s).
+        // 4) R2-5: Write failure on cmds[0] short-circuits cmds[1] AND returns fast (real System.nanoTime < 1s vs 5s waitMs).
         connected = false
         A11yOnDemand.shellRunner = { argv, _ ->
             calls += argv.toList()
             if (argv.contentEquals(AccessibilityServicesList.getServicesCommand())) okRes("null")
             else ShizukuManager.ProcessResult(1, "", "write denied")
         }
-        val t0 = SystemClock.elapsedRealtime()
-        assertFalse(A11yOnDemand.ensureEnabled(app, "write_fail", waitMs = 5_000L))
-        val elapsed = SystemClock.elapsedRealtime() - t0
-        assertTrue("Expected fast return on write failure, took ${elapsed}ms", elapsed < 1_000L)
+        val t0 = System.nanoTime()
+        assertFalse(A11yOnDemand.ensureEnabled(app, "write_fail_list", waitMs = 5_000L))
+        val elapsed0Ms = (System.nanoTime() - t0) / 1_000_000L
+        assertTrue("Expected fast return on cmds[0] failure, took ${elapsed0Ms}ms", elapsed0Ms < 1_000L)
         assertEquals(
             listOf(
                 listOf("settings", "get", "secure", "enabled_accessibility_services"),
                 listOf("settings", "put", "secure", "enabled_accessibility_services", ownFull),
+            ),
+            calls,
+        )
+
+        // 4b) R2-5: Write failure on cmds[1] (accessibility_enabled) also returns fast without waiting waitMs.
+        calls.clear()
+        A11yOnDemand.shellRunner = { argv, _ ->
+            calls += argv.toList()
+            when {
+                argv.contentEquals(AccessibilityServicesList.getServicesCommand()) -> okRes("null")
+                argv[1] == "put" && argv[3] == "accessibility_enabled" -> ShizukuManager.ProcessResult(1, "", "flag denied")
+                else -> okRes()
+            }
+        }
+        val t1 = System.nanoTime()
+        assertFalse(A11yOnDemand.ensureEnabled(app, "write_fail_flag", waitMs = 5_000L))
+        val elapsed1Ms = (System.nanoTime() - t1) / 1_000_000L
+        assertTrue("Expected fast return on cmds[1] failure, took ${elapsed1Ms}ms", elapsed1Ms < 1_000L)
+        assertEquals(
+            listOf(
+                listOf("settings", "get", "secure", "enabled_accessibility_services"),
+                listOf("settings", "put", "secure", "enabled_accessibility_services", ownFull),
+                listOf("settings", "put", "secure", "accessibility_enabled", "1"),
             ),
             calls,
         )
@@ -292,17 +385,92 @@ class A11yOnDemandTest {
         assertEquals(listOf("settings", "put", "secure", "accessibility_enabled", "1"), calls.last())
     }
 
-    // ── disableIfIdle, fail-closed parse, read-fail, short-circuit, expiry boundary, lock serialization ──
+    // ── R2-3 + R1-3: disableIfIdle full matrix, fail-closed parse, short-circuit, clock boundary ──
 
     @Test
-    fun disableIfIdleHandlesFailClosedParseWriteFailureAndClockExpiryBoundary() {
+    fun disableIfIdleCoversStaleFlagAlreadyCleanOtherServicesForceFailClosedAndClockExpiry() {
         val calls = mutableListOf<List<String>>()
         A11yOnDemand.privilegeReady = { true }
         A11yOnDemand.neededCheck = { false }
-        A11yOnDemand.shellRunner = { argv, _ -> okRes("null") }
+        A11yOnDemand.shellRunner = { _, _ -> okRes("null") }
         A11yOnDemand.setEnabled(app, true)
 
+        // R2-3(a): Stale accessibility_enabled=1 when list is "null" -> clears flag to "0".
+        calls.clear()
+        A11yOnDemand.shellRunner = { argv, _ ->
+            calls += argv.toList()
+            when {
+                argv.contentEquals(AccessibilityServicesList.getServicesCommand()) -> okRes("null\n")
+                argv.contentEquals(AccessibilityServicesList.getEnabledFlagCommand()) -> okRes("1\n")
+                else -> okRes()
+            }
+        }
+        assertTrue(A11yOnDemand.disableIfIdle(app, "stale_flag"))
+        assertEquals(
+            listOf(
+                listOf("settings", "get", "secure", "enabled_accessibility_services"),
+                listOf("settings", "get", "secure", "accessibility_enabled"),
+                listOf("settings", "put", "secure", "accessibility_enabled", "0"),
+            ),
+            calls,
+        )
+
+        // R2-3(b): Already clean ("null" + accessibility_enabled="0") -> zero writes.
+        calls.clear()
+        A11yOnDemand.shellRunner = { argv, _ ->
+            calls += argv.toList()
+            when {
+                argv.contentEquals(AccessibilityServicesList.getServicesCommand()) -> okRes("null\n")
+                argv.contentEquals(AccessibilityServicesList.getEnabledFlagCommand()) -> okRes("0\n")
+                else -> okRes()
+            }
+        }
+        assertTrue(A11yOnDemand.disableIfIdle(app, "already_clean"))
+        assertEquals(
+            listOf(
+                listOf("settings", "get", "secure", "enabled_accessibility_services"),
+                listOf("settings", "get", "secure", "accessibility_enabled"),
+            ),
+            calls,
+        )
+
+        // R2-3(c): Direct disableIfIdle preserving third-party services -> removes only ours, keeps accessibility_enabled=1.
+        calls.clear()
+        A11yOnDemand.shellRunner = { argv, _ ->
+            calls += argv.toList()
+            if (argv.contentEquals(AccessibilityServicesList.getServicesCommand())) okRes("com.other.app/.Svc:$ownShort") else okRes()
+        }
+        assertTrue(A11yOnDemand.disableIfIdle(app, "preserve_others"))
+        assertEquals(
+            listOf(
+                listOf("settings", "get", "secure", "enabled_accessibility_services"),
+                listOf("settings", "put", "secure", "enabled_accessibility_services", "com.other.app/.Svc"),
+                listOf("settings", "put", "secure", "accessibility_enabled", "1"),
+            ),
+            calls,
+        )
+
+        // R2-3(d): force=true overrides needed=true (while force=false skips).
+        calls.clear()
+        A11yOnDemand.neededCheck = { true }
+        A11yOnDemand.shellRunner = { argv, _ ->
+            calls += argv.toList()
+            if (argv.contentEquals(AccessibilityServicesList.getServicesCommand())) okRes(ownFull) else okRes()
+        }
+        assertFalse(A11yOnDemand.disableIfIdle(app, "skip_needed", force = false))
+        assertTrue(calls.isEmpty())
+        assertTrue(A11yOnDemand.disableIfIdle(app, "force_block", force = true))
+        assertEquals(
+            listOf(
+                listOf("settings", "get", "secure", "enabled_accessibility_services"),
+                listOf("settings", "delete", "secure", "enabled_accessibility_services"),
+                listOf("settings", "put", "secure", "accessibility_enabled", "0"),
+            ),
+            calls,
+        )
+
         // Fail-closed: exitCode=0 with multi-line warning stdout aborts BOTH ensureEnabled and disableIfIdle with zero writes.
+        calls.clear()
         val multiLine = "WARNING: binder slow\ncom.other.app/.Svc:$ownFull"
         A11yOnDemand.shellRunner = { argv, _ -> calls += argv.toList(); okRes(multiLine) }
         A11yOnDemand.neededCheck = { true }
@@ -448,7 +616,7 @@ class A11yOnDemandTest {
         assertTrue("Baseline control: maybeHeal must write settings when on-demand is OFF", calls.isNotEmpty())
 
         // SUPPRESSED (on-demand ON):
-        // Deleting the guard in A11yHeal.onLost or A11yHeal.maybeHeal MUST fail these assertions!
+        // Deleting the guard in A11yHeal.onLost or A11yHeal.shouldAttemptHeal MUST fail these assertions!
         calls.clear()
         A11yHeal.resetForTest()
         A11yHeal.asyncRunner = { _, block -> block() }
@@ -571,10 +739,10 @@ class A11yOnDemandTest {
         assertTrue(calls.isEmpty())
     }
 
-    // ── R1-1, R1-5, R1-11: BackgroundOperation truth table, passive read, rebuild, lifecycle ──
+    // ── R1-1, R1-5, R2-2: BackgroundOperation truth table, passive reads (same/observer/overlapping), rebuild ──
 
     @Test
-    fun backgroundOperationAccessibilityNeededTruthTableAndPassiveReadAndRebuildCleanup() {
+    fun backgroundOperationAccessibilityNeededPassiveReadsAndRebuildCleanup() {
         // Complete 6-input truth table for isAccessibilityNeeded.
         assertTrue(BackgroundOperation.isAccessibilityNeeded(rebuilding = true, hasLiveDisplay = false, idle = true, takeoverSessionId = null, holds = 0, activeTurnsCount = 0))
         assertFalse(BackgroundOperation.isAccessibilityNeeded(rebuilding = false, hasLiveDisplay = false, idle = false, takeoverSessionId = "u", holds = 1, activeTurnsCount = 1))
@@ -596,14 +764,37 @@ class A11yOnDemandTest {
         A11yOnDemand.setEnabled(app, true)
         assertTrue("Active screen should prevent toggle-time disable", calls.isEmpty())
 
-        // Passive read-only command (e.g. `look` with no active turn) finishes -> restores idle=true and disables a11y!
+        // 1) Same-session passive read finishes -> restores idle=true and disables a11y.
         BackgroundOperation.finishPassiveRead("s1")
         assertTrue(BackgroundOperation.state.value.idle)
         assertFalse(BackgroundOperation.isAccessibilityNeeded())
         assertTrue(calls.any { it == listOf("settings", "delete", "secure", "enabled_accessibility_services") })
         assertTrue(calls.any { it == listOf("settings", "put", "secure", "accessibility_enabled", "0") })
 
-        // hold(true) keeps needed=true; hold(false) when idle triggers disable.
+        // 2) R2-2(a): Look-only "observer-1" finishes passive read on "agent-A"'s idle screen -> restores idle=true and disables a11y.
+        calls.clear()
+        BackgroundOperation.updateStateForTest { it.copy(ownerSessionId = "agent-A", idle = false, takeoverSessionId = null) }
+        BackgroundOperation.finishPassiveRead("observer-1")
+        assertTrue(BackgroundOperation.state.value.idle)
+        assertFalse(BackgroundOperation.isTaskActive("observer-1"))
+        assertFalse(BackgroundOperation.isTaskActive("agent-A"))
+        assertFalse(BackgroundOperation.isAccessibilityNeeded())
+        assertTrue(calls.any { it == listOf("settings", "delete", "secure", "enabled_accessibility_services") })
+
+        // 3) R2-2(b): Passive read by "A" while "B" has an active turn, followed by onTaskFinished("B").
+        calls.clear()
+        BackgroundOperation.onTaskStarted("B")
+        BackgroundOperation.updateStateForTest { it.copy(ownerSessionId = "A", idle = false, takeoverSessionId = null) }
+        BackgroundOperation.finishPassiveRead("A")
+        assertFalse("Passive reader A must not remain in tasks", BackgroundOperation.isTaskActive("A"))
+        assertTrue("Owner A has no active turn so idle must restore to true", BackgroundOperation.state.value.idle)
+        assertTrue("Unrelated active turn B keeps a11y alive until B finishes", BackgroundOperation.isAccessibilityNeeded())
+        assertTrue("Must not disable while B's turn is active", calls.isEmpty())
+        BackgroundOperation.onTaskFinished("B")
+        assertFalse(BackgroundOperation.isAccessibilityNeeded())
+        assertTrue(calls.any { it == listOf("settings", "delete", "secure", "enabled_accessibility_services") })
+
+        // 4) hold(true) keeps needed=true; hold(false) when idle triggers disable.
         calls.clear()
         BackgroundOperation.hold(true)
         assertTrue(BackgroundOperation.isAccessibilityNeeded())
@@ -611,14 +802,14 @@ class A11yOnDemandTest {
         assertFalse(BackgroundOperation.isAccessibilityNeeded())
         assertTrue(calls.any { it == listOf("settings", "delete", "secure", "enabled_accessibility_services") })
 
-        // backgroundDone restores idle and triggers disable.
+        // 5) backgroundDone restores idle and triggers disable.
         calls.clear()
         BackgroundOperation.updateStateForTest { it.copy(ownerSessionId = "s1", idle = false) }
         BackgroundOperation.backgroundDone("s1")
         assertTrue(BackgroundOperation.state.value.idle)
         assertTrue(calls.any { it == listOf("settings", "delete", "secure", "enabled_accessibility_services") })
 
-        // rebuild() exception leaves rebuilding=false and triggers disable in finally.
+        // 6) rebuild() exception leaves rebuilding=false and triggers disable in finally.
         calls.clear()
         BackgroundOperation.liveDisplayOverrideForTest = false
         BackgroundOperation.updateStateForTest { it.copy(enabled = false, userStopped = false, takeoverSessionId = null) }
@@ -627,7 +818,7 @@ class A11yOnDemandTest {
         assertFalse(BackgroundOperation.isAccessibilityNeeded())
         assertTrue(calls.any { it == listOf("settings", "delete", "secure", "enabled_accessibility_services") })
 
-        // status passive adoption (tryAdoptForStatus) never enables accessibility when no screen exists.
+        // 7) status passive adoption (tryAdoptForStatus) never enables accessibility when no screen exists.
         calls.clear()
         runCatching { BackgroundOperation.tryAdoptForStatus("s1") }
         assertFalse(BackgroundOperation.isAccessibilityNeeded())
@@ -639,8 +830,7 @@ class A11yOnDemandTest {
     @Test
     fun sharedManagedIdlePredicateIsConsistentAcrossSetupReadinessDiagTriageAndCommands() {
         // 1) On-demand ON + idle + Root sleeping (privileged) -> managed idle = TRUE everywhere.
-        Privileged.setViaForTest(Privileged.Via.ROOT)
-        RootBackend.onBinder(Binder(), 2000, VScreenDisplayService.PROTOCOL)
+        makeRootReady()
         RootBackend.stop(sleeping = true)
         assertTrue(Privileged.isRootSleeping())
 

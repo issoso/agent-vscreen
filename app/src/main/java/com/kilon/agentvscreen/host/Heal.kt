@@ -13,9 +13,10 @@ import com.kilon.agentvscreen.tr
  * asked). The doing is here.
  */
 object Heal {
-    /** Test seams for deterministic unit tests (null = production timings). */
+    /** Test seams for deterministic unit tests (null = production timings/checks). */
     @Volatile internal var connectWaitMsForTest: Long? = null
     @Volatile internal var restartSleepMsForTest: Long? = null
+    @Volatile internal var connectedCheckForTest: (() -> Boolean)? = null
 
     private fun readEnabledServices(): ShizukuManager.ProcessResult =
         VScreenShell.run(AccessibilityServicesList.getServicesCommand())
@@ -23,7 +24,8 @@ object Heal {
     private fun connected(waitMs: Long): Boolean {
         val wait = Clock.Wait(waitMs)
         while (true) {
-            if (VScreenAccessibilityService.getInstance() != null) return true
+            val live = connectedCheckForTest?.invoke() ?: (VScreenAccessibilityService.getInstance() != null)
+            if (live) return true
             val left = wait.remainingMs(200)
             if (left == 0L) return false
             Thread.sleep(left)

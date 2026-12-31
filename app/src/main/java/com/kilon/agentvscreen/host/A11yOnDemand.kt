@@ -36,7 +36,7 @@ object A11yOnDemand {
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
 
     @Volatile var lastEvent: String? = null; private set
-    @Volatile private var lastManagedDisableMonoMs: Long = 0L
+    @Volatile private var lastManagedDisableMonoMs: Long = Long.MIN_VALUE
 
     // Test seams (default to production implementations).
     @Volatile internal var shellRunner: (Array<String>, Long) -> ShizukuManager.ProcessResult =
@@ -54,7 +54,7 @@ object A11yOnDemand {
     }
     @Volatile internal var rootSleeper: () -> Unit = { RootBackend.stop(sleeping = true) }
     @Volatile internal var isHiddenIdleCheck: (Context) -> Boolean = { ctx ->
-        ServiceControl.now(ctx) == ServiceControl.State.HIDDEN && !HostService.isAlive
+        ServiceControl.now(ctx) != ServiceControl.State.ON && !HostService.isAlive
     }
 
     internal fun resetForTest() {
@@ -70,11 +70,11 @@ object A11yOnDemand {
         }
         rootSleeper = { RootBackend.stop(sleeping = true) }
         isHiddenIdleCheck = { ctx ->
-            ServiceControl.now(ctx) == ServiceControl.State.HIDDEN && !HostService.isAlive
+            ServiceControl.now(ctx) != ServiceControl.State.ON && !HostService.isAlive
         }
         _enabled.value = false
         lastEvent = null
-        lastManagedDisableMonoMs = 0L
+        lastManagedDisableMonoMs = Long.MIN_VALUE
     }
 
     private fun prefs(ctx: Context) =
@@ -116,7 +116,7 @@ object A11yOnDemand {
     /** True shortly after this class intentionally turned accessibility off (so [A11yHeal.onLost] ignores it). */
     fun wasRecentlyDisabledByUs(windowMs: Long = MANAGED_DISABLE_WINDOW_MS): Boolean {
         val at = lastManagedDisableMonoMs
-        if (at <= 0L) return false
+        if (at == Long.MIN_VALUE) return false
         val elapsed = Clock.monoMs() - at
         return elapsed in 0L..windowMs
     }
@@ -284,7 +284,7 @@ object A11yOnDemand {
                 }
                 try {
                     if (!isEnabled(app) && !connectedCheck() && privilegeReady()) {
-                        A11yHeal.maybeHeal(app, "setting_disabled", ignoreCooldown = true)
+                        A11yHeal.healSync(app, "setting_disabled", ignoreCooldown = true)
                     }
                 } finally {
                     if (wokeRoot && !neededCheck() && isHiddenIdleCheck(app)) {

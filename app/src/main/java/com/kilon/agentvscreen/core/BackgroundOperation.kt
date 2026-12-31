@@ -718,15 +718,19 @@ object BackgroundOperation {
 
     /**
      * A passive read-only command (`look`, `zoom`, `frames`, `spots`, bare `act`) ran outside any active turn.
-     * Restore idle state, re-arm idle release/park timers, and turn off on-demand accessibility when nothing else holds the screen.
+     * Always drops any transient task record for [sessionId] when it has no active turn, restores idle state and
+     * re-arms idle release/park timers whenever the screen owner has no active turn (including look-only tokens
+     * reading another session's idle screen or overlapping unrelated turns), and turns off on-demand accessibility
+     * once nothing else holds the screen.
      */
     fun finishPassiveRead(sessionId: String) {
         val restoredIdle = synchronized(lock) {
+            if (sessionId !in turns) tasks.remove(sessionId)
             val s = _state.value
-            if (sessionId in turns || _activeTurns.value.isNotEmpty()) return@synchronized false
-            tasks.remove(sessionId)
-            if (!hasLiveDisplay() || s.ownerSessionId != sessionId) return@synchronized false
-            if (s.takeoverSessionId != null) return@synchronized false
+            val owner = s.ownerSessionId
+            if (!hasLiveDisplay() || s.takeoverSessionId != null) return@synchronized false
+            if (owner == null || owner in turns) return@synchronized false
+            tasks.remove(owner)
             if (!s.idle) {
                 _state.update { it.copy(operating = false, idle = true) }
             }
