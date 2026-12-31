@@ -13,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.AutoFixHigh
@@ -155,7 +156,12 @@ fun SettingsTab(bottom: Dp) {
     val s by BackgroundOperation.state.collectAsState()
     val rules by com.kilon.agentvscreen.core.VScreenStore.rules.collectAsState()
     val closeSnap by CloseBehavior.snapshot.collectAsState()
-    androidx.compose.runtime.LaunchedEffect(ctx) { CloseBehavior.load(ctx) }
+    val a11yOnDemand by com.kilon.agentvscreen.host.A11yOnDemand.enabled.collectAsState()
+    val pv by com.kilon.agentvscreen.host.Privileged.snapshot.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(ctx) {
+        CloseBehavior.load(ctx)
+        com.kilon.agentvscreen.host.A11yOnDemand.load(ctx)
+    }
     var eventDialog by remember { mutableStateOf(false) }
     var update by remember { mutableStateOf<Updates.Outcome?>(null) }
 
@@ -194,6 +200,28 @@ fun SettingsTab(bottom: Dp) {
                 onCheckedChange = { BackgroundOperation.setIdlePowerSave(it) },
                 title = tr(S.settings_idle_power_saving),
                 startAction = { SettingsIconBadge(Icons.Outlined.BatterySaver) },
+            )
+            val canAutoA11y = com.kilon.agentvscreen.host.A11yOnDemand.canToggleOn(
+                privilegeReady = pv.state == com.kilon.agentvscreen.host.ShizukuManager.State.READY,
+                rootSleeping = com.kilon.agentvscreen.host.Privileged.isRootSleeping(),
+            )
+            SwitchPreference(
+                checked = a11yOnDemand,
+                onCheckedChange = { on ->
+                    if (on && !canAutoA11y) {
+                        host.say(tr(S.settings_a11y_on_demand_needs_privilege, com.kilon.agentvscreen.host.Privileged.name()))
+                    } else {
+                        com.kilon.agentvscreen.host.A11yOnDemand.setEnabled(ctx, on)
+                        app.bump()
+                    }
+                },
+                title = tr(S.settings_a11y_on_demand_title),
+                summary = if (!canAutoA11y) {
+                    tr(S.settings_a11y_on_demand_needs_privilege, com.kilon.agentvscreen.host.Privileged.name())
+                } else {
+                    tr(S.settings_a11y_on_demand_summary)
+                },
+                startAction = { SettingsIconBadge(Icons.Outlined.AccessibilityNew) },
             )
             val screenMode by com.kilon.agentvscreen.core.VScreenStore.phoneScreenMode.collectAsState()
             val sleepsWithPhone = BackgroundOperation.currentDisplay()?.let { !com.kilon.agentvscreen.core.VScreenAwake.canWakeAlone(it) } == true
@@ -257,7 +285,6 @@ fun SettingsTab(bottom: Dp) {
                 },
                 onClick = { nav.go(Route.Setup) },
             )
-            val pv by com.kilon.agentvscreen.host.Privileged.snapshot.collectAsState()
             val pvSummary = when (pv.state) {
                 com.kilon.agentvscreen.host.ShizukuManager.State.READY -> null
                 com.kilon.agentvscreen.host.ShizukuManager.State.NOT_RUNNING ->

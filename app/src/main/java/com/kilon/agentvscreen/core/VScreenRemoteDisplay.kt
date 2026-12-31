@@ -56,44 +56,109 @@ internal object VScreenRemoteDisplay {
     // 1.4.2-beta6: bounded. A cached pool grows a thread per concurrent call, and calls stuck in a frozen service each
     // keep theirs; past MAX_CALL_THREADS a new call fails as "not responding" at once instead of adding threads.
     private const val MAX_CALL_THREADS = 16
+    private const val MAX_EXEC_THREADS = 8
+    private const val MAX_KEY_THREADS = 4
     private val pool = java.util.concurrent.ThreadPoolExecutor(0, MAX_CALL_THREADS, 30L, TimeUnit.SECONDS,
         java.util.concurrent.SynchronousQueue()) { r -> Thread(r, "vscreen-call").apply { isDaemon = true } }
-    @Volatile private var stuckSince = 0L
+    /** Dedicated bounded pool for subprocess `exec` so slow shell commands never starve Binder IPC or Gate beats. */
+    private val execPool = java.util.concurrent.ThreadPoolExecutor(0, MAX_EXEC_THREADS, 30L, TimeUnit.SECONDS,
+        java.util.concurrent.SynchronousQueue()) { r -> Thread(r, "vscreen-exec").apply { isDaemon = true } }
+    /** Dedicated lightweight pool for Gate heartbeats, status probes, and config so slow IPC never causes HTTP 503. */
+    private val gatePool = java.util.concurrent.ThreadPoolExecutor(0, 4, 30L, TimeUnit.SECONDS,
+        java.util.concurrent.SynchronousQueue()) { r -> Thread(r, "vscreen-gate-ipc").apply { isDaemon = true } }
+    /** Dedicated bounded pool for key/combo/text injection so screen-off InputDispatcher stalls never wedge Binder IPC. */
+    private val keyPool = java.util.concurrent.ThreadPoolExecutor(0, MAX_KEY_THREADS, 30L, TimeUnit.SECONDS,
+        java.util.concurrent.SynchronousQueue()) { r -> Thread(r, "vscreen-key").apply { isDaemon = true } }
+
+    internal const val INJECT_KEY_EXTRA_MS = 6_000L
+    internal fun injectComboExtraMs(modCount: Int): Long = (modCount.coerceAtLeast(1) * 10_000L + 6_000L).coerceAtMost(26_000L)
+    internal fun injectTextExtraMs(length: Int): Long = (length.coerceIn(0, 60) * 250L + 5_000L).coerceAtMost(20_000L)
+
+    private val stuckLock = Any()
+    @Volatile private var stuckSince = Long.MIN_VALUE
+    private var stuckInFlight = 0
+
+    internal fun resetStuckForTest() {
+        synchronized(stuckLock) {
+            stuckSince = Long.MIN_VALUE
+            stuckInFlight = 0
+        }
+    }
+
+    internal fun isStuckForTest(): Boolean = synchronized(stuckLock) { stuckSince != Long.MIN_VALUE }
 
     internal fun notResponding(s: Long) = ServiceFault(
         tr(S.vscreen_remote_display_the_screen_service_has_not, s),
         trEn(S.vscreen_remote_display_the_screen_service_has_not, s),
     )
 
-    // Recovery uses the same bounded pool, but a stuck transaction on the old service must
-    // neither disable registration with a replacement nor be cleared by an unrelated control call.
-    internal fun <T> timed(what: String, extraMs: Long = 0L, controlMs: Long? = null, block: () -> T): T {
+    // Recovery and Gate heartbeats use isolated deadlines/lanes so a stuck Binder call neither
+    // disables replacement registration nor starves Gate heartbeats into permanent HTTP 503.
+    internal fun <T> timed(
+        what: String,
+        extraMs: Long = 0L,
+        controlMs: Long? = null,
+        isolateStuck: Boolean = false,
+        gateLane: Boolean = false,
+        keyLane: Boolean = false,
+        block: () -> T,
+    ): T {
         val limit = controlMs ?: (CALL_TIMEOUT_MS + extraMs)
         if (limit <= 0L) throw TimeoutException("$what: deadline expired")
-        val since = stuckSince
-        if (controlMs == null && since != 0L) {
-            val s = (android.os.SystemClock.elapsedRealtime() - since) / 1000
-            if (s * 1000 >= CALL_TIMEOUT_MS) throw notResponding(s)
-        }
-        val f = try { pool.submit<T> {
-            val t0 = android.os.SystemClock.elapsedRealtime()
-            try { block() } finally {
-                val took = android.os.SystemClock.elapsedRealtime() - t0
-                if (took > limit) AppLogger.warning(TAG, "$what returned after ${took}ms")
-                if (controlMs == null) synchronized(pool) { if (stuckSince != 0L && stuckSince >= t0) stuckSince = 0L }
+        val trackStuck = controlMs == null && !isolateStuck && !keyLane
+        if (trackStuck) {
+            val since = stuckSince
+            if (since != Long.MIN_VALUE) {
+                val s = (Clock.monoMs() - since) / 1000
+                if (s * 1000 >= CALL_TIMEOUT_MS) throw notResponding(s)
             }
-        } } catch (_: java.util.concurrent.RejectedExecutionException) {
-            AppLogger.warning(TAG, "$what: $MAX_CALL_THREADS calls already waiting on the service")
+        }
+        val targetPool = when {
+            gateLane -> gatePool
+            isolateStuck -> execPool
+            keyLane -> keyPool
+            else -> pool
+        }
+        val submitAt = Clock.monoMs()
+        val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val f = try {
+            targetPool.submit<T> {
+                try {
+                    block()
+                } finally {
+                    val took = (Clock.monoMs() - submitAt).coerceAtLeast(0L)
+                    if (took > limit) AppLogger.warning(TAG, "$what returned after ${took}ms")
+                    if (trackStuck) {
+                        synchronized(stuckLock) {
+                            finished.set(true)
+                            if (timedOut.get()) {
+                                stuckInFlight = (stuckInFlight - 1).coerceAtLeast(0)
+                            }
+                            if (stuckInFlight == 0) stuckSince = Long.MIN_VALUE
+                        }
+                    }
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            AppLogger.warning(TAG, "$what: call pool saturated")
+            if (controlMs != null) throw TimeoutException("$what: call pool saturated")
             throw notResponding(CALL_TIMEOUT_MS / 1000)
         }
-        val start = android.os.SystemClock.elapsedRealtime()
         return try {
             f.get(limit, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
             AppLogger.warning(TAG, "$what: no answer in ${limit}ms")
             if (controlMs != null) throw TimeoutException("$what: no answer in ${limit}ms")
-            synchronized(pool) { if (stuckSince == 0L) stuckSince = start }
-            throw notResponding((android.os.SystemClock.elapsedRealtime() - start) / 1000)
+            if (trackStuck) {
+                synchronized(stuckLock) {
+                    if (!finished.get() && timedOut.compareAndSet(false, true)) {
+                        stuckInFlight++
+                        if (stuckSince == Long.MIN_VALUE) stuckSince = submitAt
+                    }
+                }
+            }
+            throw notResponding(((Clock.monoMs() - submitAt) / 1000).coerceAtLeast(limit / 1000))
         } catch (e: java.util.concurrent.ExecutionException) {
             throw e.cause ?: e
         }
@@ -580,7 +645,16 @@ internal object VScreenRemoteDisplay {
     /** Only an actual error reply from this Binder authorizes the legacy Gate sequence. */
     class UnknownGateOp(val op: Int, val service: IBinder) : IllegalStateException("unknown gate op $op")
 
-    private fun <T> call(code: Int, write: (Parcel) -> Unit, extraMs: Long = 0L, bound: IBinder? = null, read: (Parcel) -> T): Result<T> = runCatching {
+    private fun <T> call(
+        code: Int,
+        write: (Parcel) -> Unit,
+        extraMs: Long = 0L,
+        bound: IBinder? = null,
+        controlMs: Long? = null,
+        gateLane: Boolean = false,
+        keyLane: Boolean = false,
+        read: (Parcel) -> T,
+    ): Result<T> = runCatching {
         val b = bound ?: service(when (code) {
             VScreenDisplayService.GATE -> "gate"
             VScreenDisplayService.LIST -> "list"
@@ -589,7 +663,7 @@ internal object VScreenRemoteDisplay {
             else -> "call:$code"
         }).getOrThrow()
         if (bound != null && (bound !== binder || !bound.isBinderAlive)) throw fault(S.vscreen_remote_display_disconnected)
-        timed("call $code", extraMs) {
+        timed("call $code", extraMs = extraMs, controlMs = controlMs, gateLane = gateLane, keyLane = keyLane) {
             val data = Parcel.obtain(); val reply = Parcel.obtain()
             try {
                 data.writeInterfaceToken(VScreenDisplayService.DESCRIPTOR)
@@ -627,7 +701,7 @@ internal object VScreenRemoteDisplay {
         val t1 = reader(outPipe[0], out, "vscreen-exec-out")
         val t2 = reader(errPipe[0], err, "vscreen-exec-err")
         val code = try {
-            timed("exec ${argv.firstOrNull()}", timeoutMs + 2_000L) {
+            timed("exec ${argv.firstOrNull()}", extraMs = timeoutMs + 2_000L, isolateStuck = true) {
                 val data = Parcel.obtain(); val reply = Parcel.obtain()
                 try {
                     data.writeInterfaceToken(VScreenDisplayService.DESCRIPTOR)
@@ -652,17 +726,63 @@ internal object VScreenRemoteDisplay {
         return ShizukuManager.ProcessResult(code, synchronized(out) { out.toString() }.trimEnd('\n'), synchronized(err) { err.toString() }.trimEnd('\n'))
     }
 
+    @Volatile internal var stalledKeyAbortHookForTest: ((Int) -> Unit)? = null
+
+    /**
+     * 2.1.1: when a multi-event key/text injection (`INJECT_TEXT` or long-press `INJECT_KEY`) times out,
+     * bump [Control] and push `FENCE` asynchronously so [VScreenDisplayService] aborts the remaining loop
+     * instead of holding `fence.lock(displayId)` for 100s+ and blocking subsequent taps.
+     */
+    internal fun abortStalledKeyInput(displayId: Int) {
+        stalledKeyAbortHookForTest?.let { it(displayId); return }
+        if (binder?.isBinderAlive != true) return
+        val newEpoch = Control.bump()
+        UserTouch.inOrder {
+            if (Control.epoch != newEpoch) return@inOrder
+            val cur = BackgroundOperation.state.value
+            if (cur.userStopped || cur.takeoverSessionId != null) return@inOrder
+            val b = binder?.takeIf { it.isBinderAlive } ?: return@inOrder
+            runCatching {
+                call(
+                    VScreenDisplayService.FENCE,
+                    { it.writeInt(displayId); it.writeLong(newEpoch); it.writeInt(1) },
+                    bound = b,
+                    controlMs = 6_000L,
+                ) { it.readInt() }
+            }
+        }
+    }
+
+    internal fun maybeAbortStalledKey(displayId: Int, err: Throwable, abort: Boolean = true) {
+        if (abort && (err is ServiceFault || err is TimeoutException)) abortStalledKeyInput(displayId)
+    }
+
     /** Key event with the display id set (reaches a display with its own focus). */
     fun injectKey(displayId: Int, keyCode: Int, longPress: Boolean = false, epoch: Long = Control.wireEpoch()): Result<Boolean> =
-        call(VScreenDisplayService.INJECT_KEY, { it.writeInt(displayId); it.writeInt(keyCode); it.writeInt(if (longPress) 1 else 0); it.writeLong(epoch) }) { it.readInt() != 0 }
+        call(
+            VScreenDisplayService.INJECT_KEY,
+            { it.writeInt(displayId); it.writeInt(keyCode); it.writeInt(if (longPress) 1 else 0); it.writeLong(epoch) },
+            extraMs = if (longPress) 8_000L else INJECT_KEY_EXTRA_MS,
+            keyLane = true,
+        ) { it.readInt() != 0 }.onFailure { maybeAbortStalledKey(displayId, it, abort = longPress) }
 
     /** 1.4.0-beta13: a key with modifier keys held (see VScreenDisplayService.injectCombo). */
     fun injectCombo(displayId: Int, keyCode: Int, mods: List<Int>, epoch: Long = Control.wireEpoch()): Result<Boolean> =
-        call(VScreenDisplayService.INJECT_COMBO, { it.writeInt(displayId); it.writeInt(keyCode); it.writeInt(mods.size); mods.forEach { m -> it.writeInt(m) }; it.writeLong(epoch) }) { it.readInt() != 0 }
+        call(
+            VScreenDisplayService.INJECT_COMBO,
+            { it.writeInt(displayId); it.writeInt(keyCode); it.writeInt(mods.size); mods.forEach { m -> it.writeInt(m) }; it.writeLong(epoch) },
+            extraMs = injectComboExtraMs(mods.size),
+            keyLane = true,
+        ) { it.readInt() != 0 }
 
     /** 1.2: characters typed as key events on [displayId] (ASCII; see VScreenDisplayService.injectText). */
     fun injectText(displayId: Int, text: String, epoch: Long = Control.wireEpoch()): Result<Boolean> =
-        call(VScreenDisplayService.INJECT_TEXT, { it.writeInt(displayId); it.writeString(text); it.writeLong(epoch) }) { it.readInt() != 0 }
+        call(
+            VScreenDisplayService.INJECT_TEXT,
+            { it.writeInt(displayId); it.writeString(text); it.writeLong(epoch) },
+            extraMs = injectTextExtraMs(text.length),
+            keyLane = true,
+        ) { it.readInt() != 0 }.onFailure { maybeAbortStalledKey(displayId, it) }
 
     /** Finger drag (or tap when start == end) on [displayId]; see VScreenDisplayService.injectDrag. */
     fun injectDrag(displayId: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int, holdMs: Int, epoch: Long = Control.wireEpoch()): Result<Boolean> =
@@ -846,17 +966,17 @@ internal object VScreenRemoteDisplay {
 
     /** 2.0.0-beta2 [Gate]: TCP forwarder in the privileged service process. */
     fun gateStart(bound: IBinder, wantPort: Int, internalPort: Int, pkg: String, processName: String, sdk: Int): Result<Int> =
-        call(VScreenDisplayService.GATE, bound = bound, write = {
+        call(VScreenDisplayService.GATE, bound = bound, controlMs = 5_000L, gateLane = true, write = {
             it.writeInt(0); it.writeInt(wantPort); it.writeInt(internalPort)
             it.writeString(pkg); it.writeString(processName); it.writeInt(sdk)
             it.writeByteArray(GateSeal.key)
         }) { it.readInt() }
 
-    fun gateBeat(): Result<Unit> = call(VScreenDisplayService.GATE, { it.writeInt(1) }) { }
+    fun gateBeat(): Result<Unit> = call(VScreenDisplayService.GATE, { it.writeInt(1) }, controlMs = 1_500L, gateLane = true) { }
 
-    fun gateStop(): Result<Unit> = call(VScreenDisplayService.GATE, { it.writeInt(2) }) { }
+    fun gateStop(): Result<Unit> = call(VScreenDisplayService.GATE, { it.writeInt(2) }, controlMs = 2_000L, gateLane = true) { }
 
-    fun gateStatus(): Result<String> = call(VScreenDisplayService.GATE, { it.writeInt(3) }) { it.readString().orEmpty() }
+    fun gateStatus(): Result<String> = call(VScreenDisplayService.GATE, { it.writeInt(3) }, controlMs = 1_500L, gateLane = true) { it.readString().orEmpty() }
 
     /** 2.0.0-beta5 (5.1): ask Gate to freeze [processes] for up to [maxMs] ms; returns count frozen. */
     fun gateHold(processes: List<String>, maxMs: Long): Result<Int> =
@@ -899,7 +1019,7 @@ internal object VScreenRemoteDisplay {
             it.writeInt(if (tailnetEnabled) 1 else 0)
             it.writeString(tailnetSecret)
             it.writeByteArray(GateSeal.key)
-        }) { it.readInt() to it.readString()?.takeIf { s -> s.isNotEmpty() } }
+        }, controlMs = 5_000L, gateLane = true) { it.readInt() to it.readString()?.takeIf { s -> s.isNotEmpty() } }
 
     /** Configure Gate's public MCP loopback wake-forwarder (GATE op 8). */
     fun gateConfigurePublic(listenPort: Int, internalPort: Int): Result<Int> =

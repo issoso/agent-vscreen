@@ -165,8 +165,9 @@ internal fun diagReport(context: android.content.Context, request: DiagRequest =
     if (request.includes(privilegedTopics)) {
         val gate = com.kilon.agentvscreen.host.Liveness.gateJson()
         val privileged = com.kilon.agentvscreen.host.Privileged.diagnostics(context).trimEnd()
-        out += DiagSection("privileged", "privileged", "$privileged\ngate: ${gate?.toString() ?: "off"}",
-            brief = "$privileged\ngate: " + gateBrief(gate), topics = privilegedTopics)
+        val a11yLine = "accessibility on-demand: ${com.kilon.agentvscreen.host.A11yOnDemand.isEnabled(context)} (${com.kilon.agentvscreen.host.A11yOnDemand.lastEvent ?: "-"})"
+        out += DiagSection("privileged", "privileged", "$privileged\n$a11yLine\ngate: ${gate?.toString() ?: "off"}",
+            brief = "$privileged\n$a11yLine\ngate: " + gateBrief(gate), topics = privilegedTopics)
     }
 
     val watchdogTopics = setOf(FeedbackTopic.CONNECT, FeedbackTopic.CRASH, FeedbackTopic.OTHER)

@@ -22,6 +22,21 @@ object A11yHeal {
     @Volatile private var healedAt = 0L
     @Volatile var lastResult: String? = null; private set
 
+    // Test seams (default to production implementations).
+    @Volatile internal var asyncRunner: (String, () -> Unit) -> Unit = { name, block ->
+        Thread(block, name).apply { isDaemon = true }.start()
+    }
+    @Volatile internal var clockMono: () -> Long = { SystemClock.elapsedRealtime() }
+
+    internal fun setHealedAtForTest(at: Long) { healedAt = at }
+    internal fun resetForTest() {
+        lastTry = 0L
+        healedAt = 0L
+        lastResult = null
+        asyncRunner = { name, block -> Thread(block, name).apply { isDaemon = true }.start() }
+        clockMono = { SystemClock.elapsedRealtime() }
+    }
+
     private fun p(ctx: Context) = ctx.getSharedPreferences("agent_vscreen", Context.MODE_PRIVATE)
     fun wanted(ctx: Context) = p(ctx).getBoolean("a11y_wanted", false)
     fun blocked(ctx: Context) = p(ctx).getBoolean("a11y_blocked", false)
@@ -32,26 +47,44 @@ object A11yHeal {
 
     /** Called when the service disconnects while the app runs. */
     fun onLost(ctx: Context) {
-        if (healedAt > 0 && SystemClock.elapsedRealtime() - healedAt < USER_OFF_WINDOW_MS) {
+        if (A11yOnDemand.isEnabled(ctx) || A11yOnDemand.wasRecentlyDisabledByUs()) return
+        if (healedAt > 0 && clockMono() - healedAt < USER_OFF_WINDOW_MS) {
             p(ctx).edit().putBoolean("a11y_user_off", true).apply()
             lastResult = tr(S.a11y_heal_accessibility_was_turned_off_right)
             AppLogger.info("A11yHeal", "turned off again after heal: stop healing")
         }
     }
 
-    /** Turn the service back on if the user wants it and nothing says no. Cheap when there is nothing to do. */
-    fun maybeHeal(ctx: Context, why: String) {
-        if (VScreenAccessibilityService.getInstance() != null) return
-        if (!wanted(ctx) || blocked(ctx) || userOff(ctx) || !Privileged.isReady()) return
-        val now = SystemClock.elapsedRealtime()
-        if (lastTry != 0L && now - lastTry < MIN_GAP_MS) return
+    private fun shouldAttemptHeal(ctx: Context, ignoreCooldown: Boolean): Boolean {
+        if (A11yOnDemand.isEnabled(ctx)) return false
+        if (VScreenAccessibilityService.getInstance() != null) return false
+        if (!wanted(ctx) || blocked(ctx) || userOff(ctx) || !Privileged.isReady()) return false
+        val now = clockMono()
+        if (!ignoreCooldown && lastTry != 0L && now - lastTry < MIN_GAP_MS) return false
         lastTry = now
-        Thread {
-            val (ok, msg) = runCatching { Heal.accessibility(ctx) }.getOrElse { false to tr(S.a11y_heal_accessibility, it.message) }
-            lastResult = msg
-            if (ok) healedAt = SystemClock.elapsedRealtime()
-            else if (msg.contains(tr(S.a11y_heal_did_not_connect)) || msg.contains(tr(S.a11y_heal_writing_system_settings_failed))) p(ctx).edit().putBoolean("a11y_blocked", true).apply()
-            AppLogger.info("A11yHeal", "$why: $msg")
-        }.apply { isDaemon = true; name = "a11y-heal" }.start()
+        return true
+    }
+
+    private fun runHealNow(ctx: Context, why: String): Boolean {
+        val (ok, msg) = runCatching { Heal.accessibility(ctx) }.getOrElse { false to tr(S.a11y_heal_accessibility, it.message) }
+        lastResult = msg
+        if (ok) healedAt = clockMono()
+        else if (msg.contains(tr(S.a11y_heal_did_not_connect)) || msg.contains(tr(S.a11y_heal_writing_system_settings_failed))) {
+            p(ctx).edit().putBoolean("a11y_blocked", true).apply()
+        }
+        AppLogger.info("A11yHeal", "$why: $msg")
+        return ok
+    }
+
+    /** Synchronous heal for callers (e.g. [A11yOnDemand] opt-out) that must finish before Root re-sleeps. */
+    internal fun healSync(ctx: Context, why: String, ignoreCooldown: Boolean = false): Boolean {
+        if (!shouldAttemptHeal(ctx, ignoreCooldown)) return false
+        return runHealNow(ctx, why)
+    }
+
+    /** Turn the service back on if the user wants it and nothing says no. Cheap when there is nothing to do. */
+    fun maybeHeal(ctx: Context, why: String, ignoreCooldown: Boolean = false) {
+        if (!shouldAttemptHeal(ctx, ignoreCooldown)) return
+        asyncRunner("a11y-heal") { runHealNow(ctx, why) }
     }
 }

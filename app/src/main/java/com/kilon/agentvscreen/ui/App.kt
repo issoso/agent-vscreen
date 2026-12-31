@@ -234,6 +234,7 @@ fun AppRoot(host: AppHost, firstPage: Route?, snack: SnackbarHostState, firstTab
     val detectorPrefs = remember(ctx) { ctx.getSharedPreferences("vscreen_detector", android.content.Context.MODE_PRIVATE) }
     ObserveUiUpdates(ctx, sources = listOf(
         Privileged.snapshot, ShizukuManager.snapshot, VScreenAccessibilityService.connected,
+        com.kilon.agentvscreen.host.A11yOnDemand.enabled,
         Liveness.revision, app.revision,
         preferenceChanges(detectorPrefs, "license_ok", "license_skipped"),
     )) {

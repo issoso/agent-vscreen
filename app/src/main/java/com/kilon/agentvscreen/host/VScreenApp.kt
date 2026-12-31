@@ -35,6 +35,7 @@ class VScreenApp : Application() {
         quiet("token-cleanup") { com.kilon.agentvscreen.api.Agents.finishCleanup() }
         Privileged.init(this)
         BackgroundOperation.init(this)
+        if (A11yOnDemand.isEnabled(this)) A11yOnDemand.cleanupStaleOnStartAsync(this, "app_start")
         com.kilon.agentvscreen.live.LivePrefs.load(this)
         ThermalGuard.runtimeReady()
         val st = ServiceControl.now(this)

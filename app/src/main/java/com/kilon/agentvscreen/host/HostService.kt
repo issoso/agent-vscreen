@@ -194,7 +194,8 @@ class HostService : Service() {
         Overlay.attach(applicationContext)
         WaitingPill.attach(applicationContext)
         Presence.start(applicationContext)
-        A11yHeal.maybeHeal(applicationContext, "service start")
+        if (A11yOnDemand.isEnabled(applicationContext)) A11yOnDemand.cleanupStaleOnStartAsync(applicationContext, "service_start")
+        else A11yHeal.maybeHeal(applicationContext, "service start")
         Tailnet.sync(applicationContext)
         PublicAccess.sync(applicationContext)
         com.kilon.agentvscreen.core.VScreenPower.heal(applicationContext, "service start")
@@ -320,10 +321,44 @@ class HostService : Service() {
             critical = true,
             shouldRun = { isAlive },
         ) { ctx ->
+            var consecutiveFails = 0
+            var lastReattachAttempt = Long.MIN_VALUE
             while (ctx.active) {
                 ctx.beat()
-                if (Privileged.isReady() && server?.usingGate == true) {
-                    runCatching { com.kilon.agentvscreen.core.VScreenRemoteDisplay.gateBeat() }
+                val srv = server
+                if (Privileged.isReady()) {
+                    if (srv?.usingGate == true) {
+                        lastReattachAttempt = Long.MIN_VALUE
+                        val r = runCatching { com.kilon.agentvscreen.core.VScreenRemoteDisplay.gateBeat() }
+                        val ok = r.isSuccess && r.getOrNull()?.isSuccess == true
+                        if (ok) {
+                            if (consecutiveFails > 0) {
+                                AppLogger.info("HostService", "gateBeat recovered after $consecutiveFails failure(s)")
+                            }
+                            consecutiveFails = 0
+                        } else {
+                            consecutiveFails++
+                            val err = r.exceptionOrNull()?.message ?: r.getOrNull()?.exceptionOrNull()?.message ?: "failed"
+                            if (consecutiveFails == 1 || consecutiveFails % 5 == 0) {
+                                AppLogger.warning("HostService", "gateBeat failed ($consecutiveFails): $err")
+                            }
+                            if (consecutiveFails >= 3) {
+                                if (consecutiveFails == 3 || consecutiveFails % 5 == 0) {
+                                    AppLogger.warning("HostService", "gateBeat failing repeatedly: triggering ApiServer heal")
+                                }
+                                healServer(applicationContext, "gate beat failed ($consecutiveFails)")
+                            }
+                        }
+                    } else if (srv != null && srv.running && !srv.starting) {
+                        consecutiveFails = 0
+                        val now = Clock.monoMs()
+                        if (lastReattachAttempt == Long.MIN_VALUE || now - lastReattachAttempt >= 30_000L) {
+                            lastReattachAttempt = now
+                            srv.onPrivilegeChanged()
+                        }
+                    }
+                } else {
+                    consecutiveFails = 0
                 }
                 Thread.sleep(1_000L)
             }
@@ -367,8 +402,18 @@ class HostService : Service() {
         // through the non-exported NoteActions BroadcastReceiver so uid 2000 callers cannot spoof user actions.
         // Started again (the user opened the app, boot, update): whatever failed before gets another go now.
         if (!Liveness.foreground) goForeground()
-        Privileged.wakeRootIfNeeded(applicationContext, "service restart")
-        if (server?.running != true && server?.starting != true) server?.start(ApiConfig.port)
+        Privileged.wakeRootIfNeeded(applicationContext, "service restart", includeIdle = true)
+        val srv = server
+        if (srv == null || (!srv.running && !srv.starting)) srv?.start(ApiConfig.port)
+        else if (Privileged.isReady() && !srv.usingGate && !srv.starting) srv.onPrivilegeChanged()
+        if (Privileged.isReady() && server?.usingGate == true) {
+            Thread({
+                quiet("HostService:immediate-beat") {
+                    val r = com.kilon.agentvscreen.core.VScreenRemoteDisplay.gateBeat()
+                    if (r.isFailure) healServer(applicationContext, "wake beat failed")
+                }
+            }, "vscreen-wake-beat").apply { isDaemon = true }.start()
+        }
         startGateBeat()
         Presence.start(applicationContext) // the overlay permission may have arrived since
         Tailnet.sync(applicationContext)
@@ -422,6 +467,9 @@ class HostService : Service() {
         if (mode == ServiceControl.State.BLOCKED) dropServer() else server?.onChange = null
         Liveness.serviceGone()
         if (!Prefs.serviceOn(this)) BackgroundOperation.setEnabled(false)
+        if (A11yOnDemand.isEnabled(applicationContext)) {
+            A11yOnDemand.disableIfIdleAsync(applicationContext, "host_destroy", force = mode == ServiceControl.State.BLOCKED)
+        }
         com.kilon.agentvscreen.host.quiet("HostService:model-release") { com.kilon.agentvscreen.core.ModelIdle.releaseAll() }
         if (mode == ServiceControl.State.HIDDEN) {
             runCatching { Wake.arm(applicationContext) }

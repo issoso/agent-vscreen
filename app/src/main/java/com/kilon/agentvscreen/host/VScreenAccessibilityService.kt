@@ -29,6 +29,10 @@ class VScreenAccessibilityService : AccessibilityService() {
 
         @Volatile private var instance: VScreenAccessibilityService? = null
         fun getInstance(): VScreenAccessibilityService? = instance
+        internal fun setInstanceForTest(svc: VScreenAccessibilityService?) {
+            instance = svc
+            connection.value = svc != null
+        }
 
         /**
          * 1.3: when the windows (a new page) or their content last changed, per display (elapsedRealtime; key -1 =
@@ -82,6 +86,9 @@ class VScreenAccessibilityService : AccessibilityService() {
             return true
         }
 
+        @Volatile internal var nodeDisplayIdOverrideForTest: ((AccessibilityNodeInfo) -> Int?)? = null
+        @Volatile internal var performActionOverrideForTest: ((AccessibilityNodeInfo, Int, Bundle?) -> Boolean)? = null
+
         /**
          * 2.0.0-beta6 (6.9 / 6.10 #3): pre-action check shared by [setNodeText] and [com.kilon.agentvscreen.core.A11yTree.Snapshot.scrollForward].
          * Refuses display 0, unknown display, and our own package; writes [Audit.security] on refusal.
@@ -89,7 +96,7 @@ class VScreenAccessibilityService : AccessibilityService() {
         internal fun verifyNodeForAction(node: AccessibilityNodeInfo, actionName: String): Boolean {
             val own = instance?.applicationContext?.packageName ?: com.kilon.agentvscreen.BuildConfig.APPLICATION_ID
             val w = runCatching { node.window }.getOrNull()
-            val dId = runCatching { w?.displayId }.getOrNull()
+            val dId = nodeDisplayIdOverrideForTest?.invoke(node) ?: runCatching { w?.displayId }.getOrNull()
             val nPkg = runCatching { node.packageName?.toString() }.getOrNull()
             val rPkg = runCatching { w?.root?.packageName?.toString() }.getOrNull()
             if (!canPerformActionOn(dId, nPkg, rPkg, own)) {
@@ -101,8 +108,26 @@ class VScreenAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onServiceConnected() { instance = this; connection.value = true; AppLogger.info("A11y", "connected"); com.kilon.agentvscreen.ui.Overlay.rehost() }
-    override fun onUnbind(intent: android.content.Intent?): Boolean { instance = null; connection.value = false; A11yHeal.onLost(applicationContext); com.kilon.agentvscreen.ui.Overlay.rehost(); return super.onUnbind(intent) }
+    override fun onServiceConnected() {
+        instance = this
+        connection.value = true
+        A11yOnDemand.onServiceConnected()
+        AppLogger.info("A11y", "connected")
+        com.kilon.agentvscreen.ui.Overlay.rehost()
+        WaitingPill.rehost()
+        if (A11yOnDemand.isEnabled(applicationContext) && !com.kilon.agentvscreen.core.BackgroundOperation.isAccessibilityNeeded()) {
+            A11yOnDemand.cleanupStaleOnStartAsync(applicationContext, "a11y_connected_idle")
+        }
+    }
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        instance = null
+        connection.value = false
+        A11yOnDemand.onServiceUnbound()
+        A11yHeal.onLost(applicationContext)
+        com.kilon.agentvscreen.ui.Overlay.rehost()
+        WaitingPill.rehost()
+        return super.onUnbind(intent)
+    }
     override fun onDestroy() { instance = null; connection.value = false; super.onDestroy() }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
@@ -162,7 +187,8 @@ class VScreenAccessibilityService : AccessibilityService() {
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, length)
         }
-        return node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
+        return performActionOverrideForTest?.invoke(node, AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
+            ?: node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
     }
 
     /**
@@ -172,5 +198,16 @@ class VScreenAccessibilityService : AccessibilityService() {
     fun pasteIntoNode(node: AccessibilityNodeInfo): Boolean {
         if (!verifyNodeForAction(node, "ACTION_PASTE")) return false
         return node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+    }
+
+    /**
+     * 2.1.1: submit the focused input box via IME Enter action (API 30+). Needs no KeyEvent injection,
+     * avoiding screen-off InputDispatcher stalls (10s+ on HyperOS/Android).
+     */
+    fun imeEnterNode(node: AccessibilityNodeInfo): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return false
+        if (!verifyNodeForAction(node, "ACTION_IME_ENTER")) return false
+        val actionId = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+        return performActionOverrideForTest?.invoke(node, actionId, null) ?: node.performAction(actionId)
     }
 }

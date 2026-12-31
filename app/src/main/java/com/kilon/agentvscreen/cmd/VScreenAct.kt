@@ -39,6 +39,95 @@ import kotlin.math.roundToInt
 // pause, so a realtime game becomes turn-based. It returns the four blocks (VScreenReport). With --keep the stop
 // conditions go on being watched after the turn (VScreenRules) and post an event to the caller or notify the user.
 
+/** 2.1.1: prefer verified A11y tap when touch reach is blocked or when the phone is locked while screen-on. */
+internal fun shouldPreferA11yTap(
+    reach: InputReach.Reach,
+    screenOff: Boolean,
+    keyguardLocked: Boolean,
+): Boolean = reach == InputReach.Reach.BLOCKED || (!screenOff && keyguardLocked)
+
+/** 2.1.1: retry a step at most once inside an act chain ONLY when the service Binder actually dropped (`!serviceConnected`). */
+internal fun shouldAttemptInChainReconnect(
+    code: String,
+    serviceConnected: Boolean,
+    cancelled: Boolean,
+    alreadyRetried: Boolean,
+): Boolean = code == "NOT_CONNECTED" && !serviceConnected && !cancelled && !alreadyRetried
+
+/** 2.1.1: execute [action], retrying once after [reconnect] ONLY when [shouldAttemptInChainReconnect] allows and reconnect restores connection. */
+internal fun <T> runWithSingleReconnect(
+    label: String,
+    isConnected: () -> Boolean,
+    isCancelled: () -> Boolean,
+    reconnect: () -> Unit,
+    beforeRetry: () -> Unit,
+    action: () -> T,
+): T {
+    var retriedReconnect = false
+    return try {
+        action()
+    } catch (e: ActionError) {
+        if (shouldAttemptInChainReconnect(
+                code = e.code,
+                serviceConnected = isConnected(),
+                cancelled = isCancelled(),
+                alreadyRetried = retriedReconnect,
+            )
+        ) {
+            com.kilon.agentvscreen.host.AppLogger.warning(
+                "VScreenAct",
+                "step $label hit NOT_CONNECTED while service disconnected; attempting single reconnect",
+            )
+            retriedReconnect = true
+            runCatching { reconnect() }
+            if (isConnected()) {
+                beforeRetry()
+                action()
+            } else {
+                throw e
+            }
+        } else {
+            throw e
+        }
+    }
+}
+
+/** 2.1.1: structured multi-step failure progress so callers know which steps completed and how to resume. */
+internal fun buildStepProgress(
+    completedSteps: Int,
+    totalSteps: Int,
+    failedStepLabel: String,
+    remainingSteps: List<String>,
+): org.json.JSONObject = org.json.JSONObject()
+    .put("completed_steps", completedSteps)
+    .put("failed_step", failedStepLabel)
+    .put("total_steps", totalSteps)
+    .put("remaining_steps", org.json.JSONArray(remainingSteps))
+    .apply { if (remainingSteps.isNotEmpty()) put("resume_steps", remainingSteps.joinToString("; ")) }
+
+/** 2.1.1: attach top-level `step_progress` to [baseData] for multi-step chains without mutating [baseData] or clobbering `continuation`. */
+internal fun attachStepProgressIfMulti(
+    baseData: org.json.JSONObject?,
+    topSteps: List<String>,
+    topAt: Int,
+): org.json.JSONObject? {
+    if (topSteps.size <= 1) return baseData
+    val copy = baseData?.let { org.json.JSONObject(it.toString()) } ?: org.json.JSONObject()
+    val stepIndex = (topAt - 1).coerceIn(0, topSteps.size)
+    val remaining = topSteps.drop(stepIndex)
+    val failedLabel = topAt.coerceIn(1, topSteps.size).toString()
+    copy.put(
+        "step_progress",
+        buildStepProgress(
+            completedSteps = stepIndex,
+            totalSteps = topSteps.size,
+            failedStepLabel = failedLabel,
+            remainingSteps = remaining,
+        ),
+    )
+    return copy
+}
+
 /**
  * Watches [conds] on [d]; the baseline (for change:) is the picture when it was made.
  *
@@ -1475,7 +1564,17 @@ internal fun VScreenOffloadHandler.runSegment(
             val touchTopBefore = if (touchTest) runCatching { VScreenShell.topActivity(d.displayId) }.getOrNull() else null
             val touchPageBefore = if (touchTest) com.kilon.agentvscreen.host.VScreenAccessibilityService.pageChangedAt(d.displayId) else 0L
             beforeFirstDispatch = activeCleanTopBoundary && ruleLives.isEmpty() && afterSteps == null && step.loop == Loop.NONE
-            var done1 = try { doAction(sid, d, step, ctxAct, lastTap) } catch (t: Throwable) { touchBefore?.recycle(); throw t }
+            var done1 = try {
+                runWithSingleReconnect(
+                    label = label,
+                    isConnected = { com.kilon.agentvscreen.core.VScreenRemoteDisplay.isConnected() },
+                    isCancelled = { Call.current()?.cancelled == true },
+                    reconnect = { BackgroundOperation.connect() },
+                    beforeRetry = { beforeFirstDispatch = false; retried = true },
+                ) {
+                    doAction(sid, d, step, ctxAct, lastTap)
+                }
+            } catch (t: Throwable) { touchBefore?.recycle(); throw t }
             beforeFirstDispatch = false // retries/settling may follow an actual injection; never replay from here
             if (touchTest) {
                 val touchPoint = ctxAct.point.takeIf { step.kind == StepKind.TAP || step.kind == StepKind.PRESS }
@@ -1746,18 +1845,28 @@ internal fun VScreenOffloadHandler.runSegment(
                 lines += if (w.stopped != null) { stoppedBy = w.stopped; tr(S.vscreen_act_watch_stop_condition_at, s1(watch), s1(w.ms), w.stopped) } else tr(S.vscreen_act_watched, s1(w.ms))
             }
         } catch (e: StepRefused) {
-            errorData = attachContinuationIfConfirm(e.code, e.data) ?: errorData
+            val failedAt = (outs.count { it.status != "skipped" && !it.n.contains(' ') } + 1).toString()
+            errorData = attachStepProgressIfMulti(
+                attachContinuationIfConfirm(e.code, e.data) ?: errorData,
+                topSteps.map { it.raw },
+                topAt,
+            )
             fail(
                 e.code,
                 e.message ?: e.code,
-                (outs.count { it.status != "skipped" && !it.n.contains(' ') } + 1).toString(),
+                failedAt,
                 systemMessage = e.systemMessage,
                 screenExcerpts = e.screenExcerpts,
             )
         }
     } catch (e: ActionError) {
-        errorData = attachContinuationIfConfirm(e.code, e.data) ?: errorData
-        fail(e.code, e.message ?: e.code, (outs.count { it.status != "skipped" } + 1).toString())
+        val failedAt = (outs.count { it.status != "skipped" } + 1).toString()
+        errorData = attachStepProgressIfMulti(
+            attachContinuationIfConfirm(e.code, e.data) ?: errorData,
+            topSteps.map { it.raw },
+            topAt,
+        )
+        fail(e.code, e.message ?: e.code, failedAt)
         connectionLost(d)?.let { notes.add("CONNECTION_LOST", it) }
     } finally {
         stop?.close()
@@ -2549,10 +2658,8 @@ private fun VScreenOffloadHandler.tryA11yFallback(
         StepKind.TAP, StepKind.PRESS -> {
             val stepTarget = step.target ?: return null
             val t = try { target(sid, d, stepTarget, ctx) } catch (_: StepRefused) { return null }
-            val box = t.box ?: return null
-            if (!t.isElement) return null
             val snap = com.kilon.agentvscreen.core.A11yTree.snapshot(d.displayId)
-            val a11yNode = snap.findNodeFor(box, t.label, d::toFrame) ?: return null
+            val a11yNode = (if (t.box != null) snap.findNodeFor(t.box, t.label, d::toFrame) else snap.findNodeAt(t.x, t.y, d::toFrame)) ?: return null
             val long = step.kind == StepKind.PRESS && isLongPress(step.ms)
             val hasAction = if (long) a11yNode.longClickableAncestor() != null else a11yNode.clickableAncestor() != null
             if (!hasAction) return null
@@ -2797,22 +2904,38 @@ private fun VScreenOffloadHandler.doAction(
                 val t = target(sid, dd, step.target!!, ctx)
                 payGuard(sid, dd, t.atPoint, t.x, t.y, fromRule = fromRule, contextEls = t.contextEls, acted = ctx.acted)
                 ctx.focusBefore = com.kilon.agentvscreen.core.VScreenTyping.focusedFieldKey(dd.displayId)
-                val kind = if (t.isElement) InputRoute.Kind.ELEMENT_TAP else InputRoute.Kind.POINT_OR_GESTURE
-                val snap = if (reach == InputReach.Reach.BLOCKED && kind == InputRoute.Kind.ELEMENT_TAP) com.kilon.agentvscreen.core.A11yTree.snapshot(dd.displayId) else null
-                val a11yNode = if (snap != null && t.box != null) snap.findNodeFor(t.box, t.label, dd::toFrame) else null
-                val route = InputRoute.choose(reach, kind, hasNode = a11yNode?.clickableAncestor() != null, wakeEnabled = wakeEnabled)
-                if (route == InputRoute.Route.A11Y && snap != null && a11yNode != null && snap.performClick(a11yNode)) {
+                val keyguardLocked = !VScreenAwake.screenOff && VScreenAwake.phoneLocked()
+                val preferA11y = shouldPreferA11yTap(reach, VScreenAwake.screenOff, keyguardLocked)
+                val snap = if (preferA11y) com.kilon.agentvscreen.core.A11yTree.snapshot(dd.displayId) else null
+                val a11yNode = if (snap != null) {
+                    if (t.box != null) snap.findNodeFor(t.box, t.label, dd::toFrame)
+                    else snap.findNodeAt(t.x, t.y, dd::toFrame)
+                } else null
+                val hasA11yClick = a11yNode?.clickableAncestor() != null
+                if (keyguardLocked && reach != InputReach.Reach.BLOCKED && snap != null && a11yNode != null && hasA11yClick && snap.performClick(a11yNode)) {
                     actionVia = "a11y"
                     pts += intArrayOf(t.x, t.y); ctx.point = t.x to t.y
                     tr(S.vscreen_act_tapped, t.x, t.y) + there(t) + viaTag(actionVia)
                 } else {
-                    val touchRoute = if (route == InputRoute.Route.A11Y) {
-                        InputRoute.choose(reach, InputRoute.Kind.POINT_OR_GESTURE, hasNode = false, wakeEnabled = wakeEnabled)
-                    } else route
-                    actionVia = executeWakeOrRefuse(dd, touchRoute)
-                    val (x, y) = hu?.near(t.x, t.y, t.box, dd.width, dd.height) ?: (t.x to t.y)
-                    okOr(if (hu != null) VScreenShell.tap(dd.displayId, x, y, hu.holdMs()) else VScreenShell.tap(dd.displayId, x, y)); pts += intArrayOf(x, y); ctx.point = x to y
-                    tr(S.vscreen_act_tapped, x, y) + there(t) + (if (hu != null) Human.said(pause ?: 0, t.x to t.y, x to y) else "") + viaTag(actionVia)
+                    val kind = if (t.isElement || (reach == InputReach.Reach.BLOCKED && hasA11yClick)) {
+                        InputRoute.Kind.ELEMENT_TAP
+                    } else {
+                        InputRoute.Kind.POINT_OR_GESTURE
+                    }
+                    val route = InputRoute.choose(reach, kind, hasNode = hasA11yClick, wakeEnabled = wakeEnabled)
+                    if (route == InputRoute.Route.A11Y && snap != null && a11yNode != null && snap.performClick(a11yNode)) {
+                        actionVia = "a11y"
+                        pts += intArrayOf(t.x, t.y); ctx.point = t.x to t.y
+                        tr(S.vscreen_act_tapped, t.x, t.y) + there(t) + viaTag(actionVia)
+                    } else {
+                        val touchRoute = if (route == InputRoute.Route.A11Y) {
+                            InputRoute.choose(reach, InputRoute.Kind.POINT_OR_GESTURE, hasNode = false, wakeEnabled = wakeEnabled)
+                        } else route
+                        actionVia = executeWakeOrRefuse(dd, touchRoute)
+                        val (x, y) = hu?.near(t.x, t.y, t.box, dd.width, dd.height) ?: (t.x to t.y)
+                        okOr(if (hu != null) VScreenShell.tap(dd.displayId, x, y, hu.holdMs()) else VScreenShell.tap(dd.displayId, x, y)); pts += intArrayOf(x, y); ctx.point = x to y
+                        tr(S.vscreen_act_tapped, x, y) + there(t) + (if (hu != null) Human.said(pause ?: 0, t.x to t.y, x to y) else "") + viaTag(actionVia)
+                    }
                 }
             }
             StepKind.PRESS -> {
@@ -3035,23 +3158,29 @@ private fun VScreenOffloadHandler.doAction(
                 }) + viaTag(actionVia)
             }
             StepKind.KEY -> {
-                val route = InputRoute.choose(reach, InputRoute.Kind.POINT_OR_GESTURE, hasNode = false, wakeEnabled = wakeEnabled)
-                actionVia = executeWakeOrRefuse(dd, route)
                 val k = step.text!!.lowercase()
                 payGuardKey(sid, dd, k, fromRule)
-                // 2.0.0-beta15 (test B1 on HONOR: `key esc` on a settings sub-page was sent and nothing happened, while
-                // `key back` went back): many apps ignore Esc, and Android only turns an unhandled Esc into Back on some
-                // builds. Where no text box has focus (Esc there may clear or close the box), an Esc that leaves the
-                // picture untouched is followed by Back, and the reply says so.
-                val escToBack = (k == "esc" || k == "escape") && com.kilon.agentvscreen.core.VScreenTyping.focusedFieldKey(dd.displayId) == null
-                // 2.0.2-beta2: a screen without its own focus gets it for the key (the guard gives it back after the act).
-                com.kilon.agentvscreen.core.VScreenTyping.ensureInputFocus(dd.displayId)
-                val before = if (escToBack) dd.latestFrame()?.let { VScreenPerception.small(it) } else null
-                okOr(VScreenShell.key(dd.displayId, step.text))
-                (if (before != null && pictureStill(dd, before)) {
-                    okOr(VScreenShell.key(dd.displayId, "back"))
-                    tr(S.vscreen_act_pressed_this_page_ignored_it, step.text)
-                } else tr(S.vscreen_act_pressed, step.text)) + viaTag(actionVia)
+                if (com.kilon.agentvscreen.core.VScreenTyping.tryA11yKey(dd.displayId, k, tappedAt)) {
+                    actionVia = "a11y"
+                    com.kilon.agentvscreen.host.quiet("motion-action") { VScreenPerception.noteAction(dd.displayId, 0L) }
+                    tr(S.vscreen_act_pressed, step.text) + viaTag(actionVia)
+                } else {
+                    val route = InputRoute.choose(reach, InputRoute.Kind.POINT_OR_GESTURE, hasNode = false, wakeEnabled = wakeEnabled)
+                    actionVia = executeWakeOrRefuse(dd, route)
+                    // 2.0.0-beta15 (test B1 on HONOR: `key esc` on a settings sub-page was sent and nothing happened, while
+                    // `key back` went back): many apps ignore Esc, and Android only turns an unhandled Esc into Back on some
+                    // builds. Where no text box has focus (Esc there may clear or close the box), an Esc that leaves the
+                    // picture untouched is followed by Back, and the reply says so.
+                    val escToBack = (k == "esc" || k == "escape") && com.kilon.agentvscreen.core.VScreenTyping.focusedFieldKey(dd.displayId) == null
+                    // 2.0.2-beta2: a screen without its own focus gets it for the key (the guard gives it back after the act).
+                    com.kilon.agentvscreen.core.VScreenTyping.ensureInputFocus(dd.displayId)
+                    val before = if (escToBack) dd.latestFrame()?.let { VScreenPerception.small(it) } else null
+                    okOr(VScreenShell.key(dd.displayId, step.text))
+                    (if (before != null && pictureStill(dd, before)) {
+                        okOr(VScreenShell.key(dd.displayId, "back"))
+                        tr(S.vscreen_act_pressed_this_page_ignored_it, step.text)
+                    } else tr(S.vscreen_act_pressed, step.text)) + viaTag(actionVia)
+                }
             }
             else -> throw StepRefused("INVALID_STEP", tr(S.vscreen_act_not_an_action, step.raw))
         }

@@ -175,7 +175,9 @@ class MainActivity : ComponentActivity(), AppHost {
         val appSections = buildList {
             // 2.0.4: the setup list in full for the copy; the summary names only what is missing.
             add(com.kilon.agentvscreen.host.DiagSection("setup", "setup",
-                full = items.joinToString("\n") { "${if (it.ok) "✓" else "✗"} ${it.key}: ${it.detail}" } + "\naccessibility self-heal: ${A11yHeal.lastResult ?: "-"}",
+                full = items.joinToString("\n") { "${if (it.ok) "✓" else "✗"} ${it.key}: ${it.detail}" } +
+                    "\naccessibility self-heal: ${A11yHeal.lastResult ?: "-"}" +
+                    "\naccessibility on-demand: ${com.kilon.agentvscreen.host.A11yOnDemand.isEnabled(this@MainActivity)} (${com.kilon.agentvscreen.host.A11yOnDemand.lastEvent ?: "-"})",
                 brief = items.filter { !it.ok }.joinToString("\n") { "✗ ${it.key}: ${it.detail}" }.ifEmpty { "all ${items.size} ok" }))
             if (request.includes(setOf(com.kilon.agentvscreen.host.FeedbackTopic.CONNECT))) {
                 add(com.kilon.agentvscreen.host.Readiness.connectionDiagnostic(this@MainActivity))

@@ -151,12 +151,41 @@ object A11yTree {
             return cands.sortedWith(compareByDescending<Cand> { it.score }.thenBy { it.area }).firstOrNull()?.node
         }
 
+        /**
+         * Resolve a coordinate tap ([x], [y] in frame coordinates) to the tightest visible clickable/editable node
+         * covering that point, refusing >70% full-screen non-editable backdrops.
+         */
+        fun findNodeAt(x: Int, y: Int, toFrame: (Rect) -> Rect): Node? {
+            if (!readable) return null
+            val rootArea = roots.maxOfOrNull {
+                val r = toFrame(it.box)
+                if (r.isEmpty) 0L else r.width().toLong() * r.height().toLong()
+            } ?: 0L
+            data class Cand(val node: Node, val direct: Boolean, val area: Long)
+            val cands = ArrayList<Cand>()
+            for (n in nodes) {
+                if (!n.visible) continue
+                val fb = toFrame(n.box)
+                if (fb.isEmpty || !fb.contains(x, y)) continue
+                val target = n.clickableAncestor() ?: continue
+                val targetArea = toFrame(target.box).let { it.width().toLong() * it.height().toLong() }
+                if (rootArea > 0L && targetArea > rootArea * 7L / 10L && !n.editable && !target.editable) continue
+                val area = fb.width().toLong() * fb.height().toLong()
+                cands += Cand(n, direct = n.editable || n.clickable, area = area)
+            }
+            return cands.sortedWith(compareByDescending<Cand> { it.direct }.thenBy { it.area }).firstOrNull()?.node
+        }
+
         /** Perform a verified `ACTION_CLICK` on [node] (or its nearest clickable ancestor). */
         fun performClick(node: Node): Boolean {
             Control.admitInput()
             val target = node.clickableAncestor() ?: return false
             if (!com.kilon.agentvscreen.host.VScreenAccessibilityService.verifyNodeForAction(target.info, "ACTION_CLICK")) return false
-            return runCatching { target.info.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+            return runCatching {
+                com.kilon.agentvscreen.host.VScreenAccessibilityService.performActionOverrideForTest
+                    ?.invoke(target.info, AccessibilityNodeInfo.ACTION_CLICK, null)
+                    ?: target.info.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            }.getOrDefault(false)
         }
 
         /** Perform a verified `ACTION_LONG_CLICK` on [node] (or its nearest long-clickable ancestor). */

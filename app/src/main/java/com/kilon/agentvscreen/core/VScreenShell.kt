@@ -533,11 +533,12 @@ internal object VScreenShell {
 
     /**
      * 1.4.0-beta14 (test: `key ctrl+a` once came back "the system refused the injection" and worked when sent again):
-     * a key the input system turns down once (it was busy dispatching the previous one) is sent once more.
+     * a key the input system explicitly turns down once (`Result.success(false)`) is sent once more.
+     * Failures/timeouts (`Result.isFailure`) are NEVER retried, since the event may already have been delivered.
      */
-    private fun again(send: () -> Result<Boolean>): Result<Boolean> {
+    internal fun again(send: () -> Result<Boolean>): Result<Boolean> {
         val r = send()
-        if (r.getOrNull() == true) return r
+        if (r.getOrNull() != false) return r
         Thread.sleep(150)
         return send()
     }

@@ -75,11 +75,16 @@ object VScreenTyping {
      * address bar while the tool said "typed". When the caller tapped at [at], an editable under that point counts too
      * (some toolkits report focus late or never).
      */
+    @Volatile internal var a11yRetrySleepMs: Long = 150L
+    @Volatile internal var a11yClickSettleMs: Long = 250L
+    @Volatile internal var a11yFocusSettleMs: Long = 80L
+    @Volatile internal var snapshotProviderForTest: ((Int) -> A11yTree.Snapshot)? = null
+
     private fun focusedEditable(displayId: Int, at: Pair<Int, Int>? = null): AccessibilityNodeInfo? {
         // 2.0.0-beta6 (6.10 #3): never call global `findFocus(FOCUS_INPUT)` — on Android it can escape to display 0
         // and return the user's main-screen input box. Search only inside the display-scoped, own-package-filtered tree.
         if (displayId <= android.view.Display.DEFAULT_DISPLAY) return null
-        val snap = A11yTree.snapshot(displayId)
+        val snap = snapshotProviderForTest?.invoke(displayId) ?: A11yTree.snapshot(displayId)
         val edits = snap.editables()
         edits.firstOrNull { it.focused }?.let { return it.info }
         snap.nodes.firstOrNull { it.editable && it.focused }?.let { return it.info }
@@ -157,6 +162,101 @@ object VScreenTyping {
         return runCatching { focusedEditable(displayId, tappedAt) != null }.getOrDefault(false)
     }
 
+    @Volatile internal var a11yKeyTestHook: ((Int, String, Pair<Int, Int>?) -> Boolean)? = null
+    @Volatile internal var nodeRootsProviderForTest: ((Int) -> List<AccessibilityNodeInfo>)? = null
+    @Volatile internal var focusedNodeProviderForTest: ((Int, Pair<Int, Int>?) -> AccessibilityNodeInfo?)? = null
+
+    /**
+     * 2.1.1: prefer shell clipboard paste over per-character `INJECT_TEXT` when typing multi-character ASCII
+     * while the phone is screen-off or locked, avoiding 100s+ `fence.lock` stalls in InputDispatcher.
+     */
+    internal fun shouldPreferPasteOverTypeKeys(
+        textLen: Int,
+        via: Via,
+        serviceConnected: Boolean,
+        screenOff: Boolean,
+        keyguardLocked: Boolean,
+    ): Boolean = via == Via.AUTO && serviceConnected && textLen > 4 && (screenOff || keyguardLocked)
+
+    private fun performVerifiedFocus(node: AccessibilityNodeInfo): Boolean {
+        if (!VScreenAccessibilityService.verifyNodeForAction(node, "ACTION_FOCUS")) return false
+        return runCatching {
+            VScreenAccessibilityService.performActionOverrideForTest
+                ?.invoke(node, AccessibilityNodeInfo.ACTION_FOCUS, null)
+                ?: node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        }.getOrDefault(false)
+    }
+
+    /**
+     * 2.1.1: locate or recover the editable node on [displayId]:
+     * 1) immediate `focusedEditable`,
+     * 2) brief settle retry,
+     * 3) if [tappedAt] was given, click the A11y node at [tappedAt] and re-check,
+     * 4) if exactly one visible editable exists on the screen, request verified `ACTION_FOCUS` on it.
+     */
+    internal fun ensureEditableNode(displayId: Int, tappedAt: Pair<Int, Int>?): AccessibilityNodeInfo? {
+        focusedEditable(displayId, tappedAt)?.let { return it }
+        if (a11yRetrySleepMs > 0L) Thread.sleep(a11yRetrySleepMs)
+        focusedEditable(displayId, tappedAt)?.let { return it }
+        if (tappedAt != null) {
+            val snap = snapshotProviderForTest?.invoke(displayId) ?: A11yTree.snapshot(displayId)
+            val d = BackgroundOperation.displayById(displayId)
+            val hit = snap.findNodeAt(tappedAt.first, tappedAt.second) { r -> d?.toFrame(r) ?: r }
+            if (hit != null && (hit.editable || hit.clickableAncestor()?.editable == true) && snap.performClick(hit)) {
+                if (a11yClickSettleMs > 0L) Thread.sleep(a11yClickSettleMs)
+                focusedEditable(displayId, tappedAt)?.let { return it }
+            }
+        }
+        val snap = snapshotProviderForTest?.invoke(displayId) ?: A11yTree.snapshot(displayId)
+        val visibleEdits = snap.editables().filter { it.visible }
+        if (visibleEdits.size == 1) {
+            val sole = visibleEdits.first()
+            Control.admitInput()
+            if (performVerifiedFocus(sole.info)) {
+                if (a11yFocusSettleMs > 0L) Thread.sleep(a11yFocusSettleMs)
+                return sole.info
+            }
+        }
+        return null
+    }
+
+    /**
+     * 2.1.1: fast-path `enter` / `ctrl+a` through the focused editable node's Accessibility actions
+     * so screen-off InputDispatcher KeyEvent stalls cannot time out or wedge Binder IPC.
+     */
+    fun tryA11yKey(displayId: Int, key: String, tappedAt: Pair<Int, Int>? = null): Boolean {
+        a11yKeyTestHook?.let { return it(displayId, key, tappedAt) }
+        if (displayId <= android.view.Display.DEFAULT_DISPLAY) return false
+        val k = key.trim().lowercase()
+        val isEnter = k == "enter" || k == "return" || k == "numpad_enter"
+        val isSelectAll = k == "ctrl+a" || k == "control+a"
+        if (!isEnter && !isSelectAll) return false
+        val svc = VScreenAccessibilityService.getInstance() ?: return false
+        val roots = nodeRootsProviderForTest?.invoke(displayId) ?: BackgroundOperation.nodeRoots(displayId)
+        if (roots.isEmpty()) return false
+        val node = focusedNodeProviderForTest?.invoke(displayId, tappedAt)
+            ?: focusedEditable(displayId, tappedAt)
+            ?: run {
+                if (a11yRetrySleepMs > 0L) Thread.sleep(a11yRetrySleepMs)
+                focusedEditable(displayId, tappedAt)
+            }
+            ?: return false
+        Control.admitInput()
+        return if (isEnter) {
+            if (!node.isFocused) runCatching { performVerifiedFocus(node) }
+            runCatching { svc.imeEnterNode(node) }.getOrDefault(false)
+        } else {
+            runCatching { node.refresh() }
+            val len = if (node.isPassword) (node.text?.length ?: 0) else fieldText(node).length
+            if (len <= 0) {
+                false
+            } else {
+                if (!node.isFocused) runCatching { performVerifiedFocus(node) }
+                runCatching { svc.selectInNode(node, len) }.getOrDefault(false)
+            }
+        }
+    }
+
     /** The field that has input focus now, as "id@l,t,r,b" (null: none / not visible to accessibility). */
     fun focusedFieldKey(displayId: Int): String? = runCatching {
         focusedEditable(displayId)?.let { n -> val b = Rect().also { n.getBoundsInScreen(it) }; "${n.viewIdResourceName}@${b.left},${b.top},${b.right},${b.bottom}" }
@@ -196,8 +296,8 @@ object VScreenTyping {
         val roots = if (svc != null) BackgroundOperation.nodeRoots(displayId) else emptyList()
         val a11y = svc != null && roots.isNotEmpty()
         val d = BackgroundOperation.displayById(displayId)
-        // Focus can land a moment after the tap (Flutter): look twice.
-        val node = if (a11y) focusedEditable(displayId, tappedAt) ?: run { Thread.sleep(300); focusedEditable(displayId, tappedAt) } else null
+        // Focus can land a moment after the tap (Flutter / dropped coordinate tap): retry, click-recover, or focus sole editable.
+        val node = if (a11y) ensureEditableNode(displayId, tappedAt) else null
         val nbRaw = node?.let { n -> Rect().also { n.getBoundsInScreen(it) } }
         val nb = nbRaw?.let { d?.toFrame(it) ?: it }
         val nid = node?.viewIdResourceName?.substringAfterLast('/')
@@ -243,7 +343,13 @@ object VScreenTyping {
             }
             // Keys cannot reach the screen and no box is there for the field's own paste: the caller wakes the screen.
             a11yOnly && node == null -> return a11yMiss()
-            via == Via.AUTO && keys && ascii -> {
+            via == Via.AUTO && keys && ascii && !shouldPreferPasteOverTypeKeys(
+                textLen = text.length,
+                via = via,
+                serviceConnected = VScreenRemoteDisplay.isConnected(),
+                screenOff = VScreenAwake.screenOff,
+                keyguardLocked = VScreenAwake.phoneLocked(),
+            ) -> {
                 ensureInputFocus(displayId)
                 selectOld()
                 val r = VScreenShell.typeKeys(displayId, text)
