@@ -202,7 +202,7 @@ object VScreenTyping {
             val snap = snapshotProviderForTest?.invoke(displayId) ?: A11yTree.snapshot(displayId)
             val d = BackgroundOperation.displayById(displayId)
             val hit = snap.findNodeAt(tappedAt.first, tappedAt.second) { r -> d?.toFrame(r) ?: r }
-            if (hit != null && snap.performClick(hit)) {
+            if (hit != null && (hit.editable || hit.clickableAncestor()?.editable == true) && snap.performClick(hit)) {
                 if (a11yClickSettleMs > 0L) Thread.sleep(a11yClickSettleMs)
                 focusedEditable(displayId, tappedAt)?.let { return it }
             }
@@ -234,13 +234,13 @@ object VScreenTyping {
         val svc = VScreenAccessibilityService.getInstance() ?: return false
         val roots = nodeRootsProviderForTest?.invoke(displayId) ?: BackgroundOperation.nodeRoots(displayId)
         if (roots.isEmpty()) return false
-        val node = try {
-            focusedNodeProviderForTest?.invoke(displayId, tappedAt) ?: ensureEditableNode(displayId, tappedAt)
-        } catch (e: ActionError) {
-            throw e
-        } catch (_: Throwable) {
-            null
-        } ?: return false
+        val node = focusedNodeProviderForTest?.invoke(displayId, tappedAt)
+            ?: focusedEditable(displayId, tappedAt)
+            ?: run {
+                if (a11yRetrySleepMs > 0L) Thread.sleep(a11yRetrySleepMs)
+                focusedEditable(displayId, tappedAt)
+            }
+            ?: return false
         Control.admitInput()
         if (!node.isFocused) {
             runCatching { performVerifiedFocus(node) }

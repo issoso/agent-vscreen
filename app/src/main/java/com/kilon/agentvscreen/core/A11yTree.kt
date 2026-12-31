@@ -159,7 +159,7 @@ object A11yTree {
             if (!readable) return null
             val rootArea = roots.maxOfOrNull {
                 val r = toFrame(it.box)
-                r.width().toLong() * r.height().toLong()
+                if (r.isEmpty) 0L else r.width().toLong() * r.height().toLong()
             } ?: 0L
             data class Cand(val node: Node, val direct: Boolean, val area: Long)
             val cands = ArrayList<Cand>()

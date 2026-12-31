@@ -801,10 +801,9 @@ class RemoteDisplayAndGateRecoveryTest {
             // Tightest direct clickable/editable node at (479, 66) wins over searchBar & backdrop.
             assertEquals(inputNode, snap.findNodeAt(479, 66) { it })
 
-            // Non-clickable label inside searchBar resolves via clickableAncestor to searchBar (not >70% backdrop).
+            // At (750, 66), direct clickable barNode wins over non-clickable child labelNode (direct-first ranking).
             val hitLabel = snap.findNodeAt(750, 66) { it }
-            assertEquals(labelNode, hitLabel)
-            assertEquals(barNode, hitLabel?.clickableAncestor())
+            assertEquals(barNode, hitLabel)
 
             // Point covered ONLY by the >70% non-editable backdrop returns null.
             assertNull("Huge >70% non-editable backdrop must be skipped", snap.findNodeAt(500, 1500) { it })
@@ -814,6 +813,25 @@ class RemoteDisplayAndGateRecoveryTest {
         } finally {
             @Suppress("DEPRECATION")
             listOf(rootInfo, backdropInfo, searchBarInfo, searchInputInfo, searchIconLabelInfo).forEach { it.recycle() }
+        }
+
+        // A >70% EDITABLE node (e.g. full-screen note editor) MUST NOT be rejected as a backdrop.
+        val editorRootInfo = makeInfo(Rect(0, 0, 1080, 2400))
+        val fullEditorInfo = makeInfo(Rect(0, 0, 1080, 2200), clickable = true, editable = true)
+        try {
+            val editorNode = A11yTree.Node(fullEditorInfo, 1, emptyList())
+            val editorRoot = A11yTree.Node(editorRootInfo, 0, listOf(editorNode)).also { editorNode.parent = it }
+            val editorSnap = A11yTree.Snapshot(listOf(editorRoot))
+            assertEquals(
+                "Large >70% editable node must be retained by findNodeAt",
+                editorNode,
+                editorSnap.findNodeAt(500, 1000) { it },
+            )
+        } finally {
+            @Suppress("DEPRECATION")
+            editorRootInfo.recycle()
+            @Suppress("DEPRECATION")
+            fullEditorInfo.recycle()
         }
     }
 
@@ -837,10 +855,10 @@ class RemoteDisplayAndGateRecoveryTest {
         assertFalse("Unlocked screen-on keeps normal key path", VScreenTyping.shouldPreferPasteOverTypeKeys(12, VScreenTyping.Via.AUTO, serviceConnected = true, screenOff = false, keyguardLocked = false))
     }
 
-    // ── 9. Focus recovery in tryA11yKey & ensureEditableNode (ACTION_FOCUS, tappedAt click, sole editable) ──
+    // ── 9. Focus recovery in tryA11yKey & ensureEditableNode (ACTION_FOCUS, editable-only click, sole editable) ──
 
     @Test
-    fun tryA11yKeyAndEnsureEditableNodeRecoverFocusViaActionFocusClickAndSoleEditable() {
+    fun tryA11yKeyAndEnsureEditableNodeRecoverFocusSafelyWithoutClickingNonEditableButtons() {
         Audit.init(app)
         VScreenTyping.a11yRetrySleepMs = 0L
         VScreenTyping.a11yClickSettleMs = 0L
@@ -856,7 +874,7 @@ class RemoteDisplayAndGateRecoveryTest {
             true
         }
 
-        // Case 1: Unfocused editable in tryA11yKey receives ACTION_FOCUS before ACTION_SET_SELECTION / ACTION_IME_ENTER.
+        // Case 1: Unfocused matched editable in tryA11yKey receives ACTION_FOCUS before ACTION_SET_SELECTION / ACTION_IME_ENTER.
         val unfocusedEdit = AccessibilityNodeInfo.obtain().apply {
             packageName = "com.microsoft.bing"
             isEditable = true
@@ -887,16 +905,18 @@ class RemoteDisplayAndGateRecoveryTest {
             unfocusedEdit.recycle()
         }
 
-        // Case 2: ensureEditableNode tappedAt click recovery clicks clickable node at tappedAt, then finds focused editable.
+        // Case 2: Non-editable button at tappedAt must NEVER be clicked by tryA11yKey or ensureEditableNode;
+        //         editable node at tappedAt CAN be click-recovered by ensureEditableNode (typeFact path).
         VScreenTyping.focusedNodeProviderForTest = null
-        val rootBefore = AccessibilityNodeInfo.obtain().apply {
+        val rootNodeInfo = AccessibilityNodeInfo.obtain().apply {
             packageName = "com.microsoft.bing"
             isVisibleToUser = true
             setBoundsInScreen(Rect(0, 0, 1080, 2400))
         }
-        val clickableBar = AccessibilityNodeInfo.obtain().apply {
+        val nonEditableButton = AccessibilityNodeInfo.obtain().apply {
             packageName = "com.microsoft.bing"
             isClickable = true
+            isEditable = false
             isVisibleToUser = true
             setBoundsInScreen(Rect(40, 20, 900, 120))
         }
@@ -910,32 +930,66 @@ class RemoteDisplayAndGateRecoveryTest {
             setBoundsInScreen(Rect(40, 20, 900, 120))
         }
         try {
+            val btnNode = A11yTree.Node(nonEditableButton, 1, emptyList())
+            val btnRoot = A11yTree.Node(rootNodeInfo, 0, listOf(btnNode)).also { btnNode.parent = it }
+            VScreenTyping.nodeRootsProviderForTest = { listOf(rootNodeInfo) }
+            VScreenTyping.snapshotProviderForTest = { A11yTree.Snapshot(listOf(btnRoot)) }
+
+            actions.clear()
+            assertFalse("tryA11yKey must NOT click a non-editable button at tappedAt", VScreenTyping.tryA11yKey(2, "enter", tappedAt = 479 to 66))
+            assertNull("ensureEditableNode must NOT click a non-editable button at tappedAt", VScreenTyping.ensureEditableNode(2, tappedAt = 479 to 66))
+            assertTrue("Zero actions must fire for non-editable button", actions.isEmpty())
+
+            // Clickable EDITABLE node at tappedAt -> ensureEditableNode clicks it and recovers focus.
+            // (Outside tappedAt bounds in focusedEditable, or via child wrapper: use outer editable container containing tappedAt)
             var clicked = false
             VScreenAccessibilityService.performActionOverrideForTest = { _, actionId, _ ->
                 actions += actionId
                 if (actionId == AccessibilityNodeInfo.ACTION_CLICK) clicked = true
                 true
             }
-            val barNode = A11yTree.Node(clickableBar, 1, emptyList())
-            val rootNodeBefore = A11yTree.Node(rootBefore, 0, listOf(barNode)).also { barNode.parent = it }
-            val focusedNode = A11yTree.Node(focusedAfterClick, 0, emptyList())
-
-            VScreenTyping.nodeRootsProviderForTest = { listOf(rootBefore) }
-            VScreenTyping.snapshotProviderForTest = {
-                if (!clicked) A11yTree.Snapshot(listOf(rootNodeBefore))
-                else A11yTree.Snapshot(listOf(focusedNode))
+            val editContainer = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.microsoft.bing"
+                isClickable = true
+                isEditable = true
+                isVisibleToUser = false // not in editables() directly, but clickableAncestor() of visible child is editable
+                setBoundsInScreen(Rect(40, 20, 900, 120))
             }
+            val innerText = AccessibilityNodeInfo.obtain().apply {
+                packageName = "com.microsoft.bing"
+                isClickable = false
+                isEditable = false
+                isVisibleToUser = true
+                setBoundsInScreen(Rect(100, 30, 800, 110))
+            }
+            try {
+                val innerNode = A11yTree.Node(innerText, 2, emptyList())
+                val containerNode = A11yTree.Node(editContainer, 1, listOf(innerNode)).also { innerNode.parent = it }
+                val editRoot = A11yTree.Node(rootNodeInfo, 0, listOf(containerNode)).also { containerNode.parent = it }
+                val focusedNode = A11yTree.Node(focusedAfterClick, 0, emptyList())
 
-            actions.clear()
-            assertTrue(VScreenTyping.tryA11yKey(2, "enter", tappedAt = 479 to 66))
-            assertTrue("Expected ACTION_CLICK recovery at tappedAt", AccessibilityNodeInfo.ACTION_CLICK in actions)
-            assertTrue("Expected ACTION_IME_ENTER after click recovery", AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id in actions)
+                VScreenTyping.snapshotProviderForTest = {
+                    if (!clicked) A11yTree.Snapshot(listOf(editRoot))
+                    else A11yTree.Snapshot(listOf(focusedNode))
+                }
+                actions.clear()
+                assertEquals(focusedAfterClick, VScreenTyping.ensureEditableNode(2, tappedAt = 479 to 66))
+                assertEquals(listOf(AccessibilityNodeInfo.ACTION_CLICK), actions)
+            } finally {
+                @Suppress("DEPRECATION")
+                editContainer.recycle()
+                @Suppress("DEPRECATION")
+                innerText.recycle()
+            }
         } finally {
             @Suppress("DEPRECATION")
-            listOf(rootBefore, clickableBar, focusedAfterClick).forEach { it.recycle() }
+            listOf(rootNodeInfo, nonEditableButton, focusedAfterClick).forEach { it.recycle() }
         }
 
-        // Case 3: ensureEditableNode single-visible-editable fallback focuses sole editable; refuses when 2 exist.
+        // Case 3: Sole visible unfocused editable:
+        //   - tryA11yKey("enter", tappedAt=null) MUST NOT steal focus to an unfocused sole EditText;
+        //   - ensureEditableNode(2, null) focuses sole external virtual-display editable, refuses 2 editables,
+        //     and refuses display-0 / own-package sole editables.
         val soleEdit = AccessibilityNodeInfo.obtain().apply {
             packageName = "com.microsoft.bing"
             isEditable = true
@@ -950,12 +1004,25 @@ class RemoteDisplayAndGateRecoveryTest {
             isFocused = false
             setBoundsInScreen(Rect(40, 200, 900, 300))
         }
+        val ownSoleEdit = AccessibilityNodeInfo.obtain().apply {
+            packageName = BuildConfig.APPLICATION_ID
+            isEditable = true
+            isVisibleToUser = true
+            isFocused = false
+            setBoundsInScreen(Rect(40, 20, 900, 120))
+        }
         try {
             VScreenAccessibilityService.performActionOverrideForTest = { _, actionId, _ ->
                 actions += actionId
                 true
             }
+            VScreenTyping.nodeRootsProviderForTest = { listOf(soleEdit) }
             VScreenTyping.snapshotProviderForTest = { A11yTree.Snapshot(listOf(A11yTree.Node(soleEdit, 0, emptyList()))) }
+
+            actions.clear()
+            assertFalse("tryA11yKey must NOT steal focus to an unfocused sole EditText", VScreenTyping.tryA11yKey(2, "enter", tappedAt = null))
+            assertTrue("tryA11yKey must perform zero actions when no editable has focus", actions.isEmpty())
+
             actions.clear()
             assertEquals(soleEdit, VScreenTyping.ensureEditableNode(2, tappedAt = null))
             assertEquals(listOf(AccessibilityNodeInfo.ACTION_FOCUS), actions)
@@ -967,31 +1034,55 @@ class RemoteDisplayAndGateRecoveryTest {
             actions.clear()
             assertNull(VScreenTyping.ensureEditableNode(2, tappedAt = null))
             assertTrue(actions.isEmpty())
+
+            // Display-0 sole editable -> refused by verifyNodeForAction.
+            VScreenTyping.snapshotProviderForTest = { A11yTree.Snapshot(listOf(A11yTree.Node(soleEdit, 0, emptyList()))) }
+            VScreenAccessibilityService.nodeDisplayIdOverrideForTest = { 0 }
+            actions.clear()
+            assertNull("Display-0 sole editable must be refused", VScreenTyping.ensureEditableNode(2, tappedAt = null))
+            assertTrue(actions.isEmpty())
+
+            // Own-package sole editable on virtual display -> refused by verifyNodeForAction.
+            VScreenAccessibilityService.nodeDisplayIdOverrideForTest = { 2 }
+            VScreenTyping.snapshotProviderForTest = { A11yTree.Snapshot(listOf(A11yTree.Node(ownSoleEdit, 0, emptyList()))) }
+            actions.clear()
+            assertNull("Own-package sole editable must be refused", VScreenTyping.ensureEditableNode(2, tappedAt = null))
+            assertTrue(actions.isEmpty())
         } finally {
             @Suppress("DEPRECATION")
-            soleEdit.recycle()
-            @Suppress("DEPRECATION")
-            secondEdit.recycle()
+            listOf(soleEdit, secondEdit, ownSoleEdit).forEach { it.recycle() }
         }
     }
 
-    // ── 10. maybeAbortStalledKey & abortStalledKeyInput fence-abort ──
+    // ── 10. InputFence stale-epoch guard, maybeAbortStalledKey & disconnected abortStalledKeyInput ──
 
     @Test
-    fun maybeAbortStalledKeyFiresOnServiceFaultAndTimeoutAndBumpsControlEpoch() {
+    fun inputFenceIgnoresStaleEpochAndMaybeAbortStalledKeyGuardsErrorsAndDisconnect() {
+        // 1) InputFence.set ignores stale older epoch so late FENCE(allowed=true) can never re-enable stopped/taken-over screen.
+        val fence = InputFence()
+        fence.set(18, 101L, agentAllowed = false)
+        fence.set(18, 100L, agentAllowed = true)
+        assertFalse("Stale older-epoch fence must NOT re-enable a stopped/taken-over display", fence.admits(18, 101L))
+        assertFalse("Stale older-epoch fence must NOT admit newer epochs while agentAllowed is false", fence.admits(18, 102L))
+        fence.set(18, 102L, agentAllowed = true)
+        assertTrue(fence.admits(18, 102L))
+        assertFalse(fence.admits(18, 101L))
+
+        // 2) maybeAbortStalledKey fires on ServiceFault / TimeoutException when abort=true, never on IllegalStateException or abort=false.
         val abortedDisplays = mutableListOf<Int>()
         VScreenRemoteDisplay.stalledKeyAbortHookForTest = { abortedDisplays += it }
 
-        VScreenRemoteDisplay.maybeAbortStalledKey(18, ServiceFault("timed out", "timed out"))
-        VScreenRemoteDisplay.maybeAbortStalledKey(19, TimeoutException("deadline"))
-        VScreenRemoteDisplay.maybeAbortStalledKey(20, IllegalStateException("non-timeout"))
+        VScreenRemoteDisplay.maybeAbortStalledKey(18, ServiceFault("timed out", "timed out"), abort = true)
+        VScreenRemoteDisplay.maybeAbortStalledKey(19, TimeoutException("deadline"), abort = true)
+        VScreenRemoteDisplay.maybeAbortStalledKey(20, IllegalStateException("non-timeout"), abort = true)
+        VScreenRemoteDisplay.maybeAbortStalledKey(21, ServiceFault("short key timeout", "short key timeout"), abort = false)
         assertEquals(listOf(18, 19), abortedDisplays)
 
-        // Live abortStalledKeyInput bumps Control.epoch and never latches stuckSince.
+        // 3) Disconnected abortStalledKeyInput early-returns without bumping Control.epoch or spawning background work.
         VScreenRemoteDisplay.stalledKeyAbortHookForTest = null
         val epochBefore = Control.epoch
         VScreenRemoteDisplay.abortStalledKeyInput(18)
-        assertTrue("abortStalledKeyInput must advance Control.epoch", Control.epoch > epochBefore)
+        assertEquals("Disconnected abortStalledKeyInput must NOT bump Control.epoch", epochBefore, Control.epoch)
         assertFalse("abortStalledKeyInput must not latch stuckSince", VScreenRemoteDisplay.isStuckForTest())
     }
 }

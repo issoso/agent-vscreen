@@ -56,10 +56,14 @@ class InputFence {
     /** A change of control: from now on agent input needs [epoch] or newer, and is refused while ![agentAllowed]. */
     fun set(displayId: Int, epoch: Long, agentAllowed: Boolean) {
         val g = gate(displayId)
-        // The flag first: an injection reading between the two writes sees "not allowed", never "allowed with the old epoch".
-        g.agentAllowed = false
-        g.epoch = epoch
-        g.agentAllowed = agentAllowed
+        synchronized(g) {
+            // Ignore stale epochs so an out-of-order fence can never re-enable a stopped/taken-over screen.
+            if (g.epoch != UNSET && epoch < g.epoch) return
+            // The flag first: an injection reading between the two writes sees "not allowed", never "allowed with the old epoch".
+            g.agentAllowed = false
+            g.epoch = epoch
+            g.agentAllowed = agentAllowed
+        }
     }
 
     fun forget(displayId: Int) { synchronized(gates) { gates.remove(displayId) } }

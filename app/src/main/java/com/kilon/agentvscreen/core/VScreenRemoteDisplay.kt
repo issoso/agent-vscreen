@@ -735,22 +735,26 @@ internal object VScreenRemoteDisplay {
      */
     internal fun abortStalledKeyInput(displayId: Int) {
         stalledKeyAbortHookForTest?.let { it(displayId); return }
+        if (binder?.isBinderAlive != true) return
         val newEpoch = Control.bump()
-        val s = BackgroundOperation.state.value
-        val allowed = !s.userStopped && s.takeoverSessionId == null
-        Thread({
+        UserTouch.inOrder {
+            if (Control.epoch != newEpoch) return@inOrder
+            val cur = BackgroundOperation.state.value
+            if (cur.userStopped || cur.takeoverSessionId != null) return@inOrder
+            val b = binder?.takeIf { it.isBinderAlive } ?: return@inOrder
             runCatching {
                 call(
                     VScreenDisplayService.FENCE,
-                    { it.writeInt(displayId); it.writeLong(newEpoch); it.writeInt(if (allowed) 1 else 0) },
+                    { it.writeInt(displayId); it.writeLong(newEpoch); it.writeInt(1) },
+                    bound = b,
                     controlMs = 6_000L,
                 ) { it.readInt() }
             }
-        }, "vscreen-fence-abort").apply { isDaemon = true; start() }
+        }
     }
 
-    internal fun maybeAbortStalledKey(displayId: Int, err: Throwable) {
-        if (err is ServiceFault || err is TimeoutException) abortStalledKeyInput(displayId)
+    internal fun maybeAbortStalledKey(displayId: Int, err: Throwable, abort: Boolean = true) {
+        if (abort && (err is ServiceFault || err is TimeoutException)) abortStalledKeyInput(displayId)
     }
 
     /** Key event with the display id set (reaches a display with its own focus). */
@@ -760,7 +764,7 @@ internal object VScreenRemoteDisplay {
             { it.writeInt(displayId); it.writeInt(keyCode); it.writeInt(if (longPress) 1 else 0); it.writeLong(epoch) },
             extraMs = if (longPress) 8_000L else INJECT_KEY_EXTRA_MS,
             keyLane = true,
-        ) { it.readInt() != 0 }.onFailure { if (longPress) maybeAbortStalledKey(displayId, it) }
+        ) { it.readInt() != 0 }.onFailure { maybeAbortStalledKey(displayId, it, abort = longPress) }
 
     /** 1.4.0-beta13: a key with modifier keys held (see VScreenDisplayService.injectCombo). */
     fun injectCombo(displayId: Int, keyCode: Int, mods: List<Int>, epoch: Long = Control.wireEpoch()): Result<Boolean> =
