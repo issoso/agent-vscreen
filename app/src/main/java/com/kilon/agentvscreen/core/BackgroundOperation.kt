@@ -881,6 +881,23 @@ object BackgroundOperation {
                 scheduleIdlePark(if (parkSoonFor == sessionId) 1_500L else PARK_AFTER_MS)
             }
             parkSoonFor = null
+        } else {
+            // Even when display is gone or ownerSessionId differed (e.g. post-NOT_CONNECTED `done`),
+            // ensure idle is restored whenever no active turn or user takeover remains.
+            val parkDelay = if (parkSoonFor == sessionId) 1_500L else PARK_AFTER_MS
+            val restored = synchronized(lock) {
+                val s = _state.value
+                val owner = s.ownerSessionId
+                val ownerBusy = owner != null && owner in turns
+                if (turns.isEmpty() && !ownerBusy && s.takeoverSessionId == null && !s.idle) {
+                    _state.update { it.copy(operating = false, idle = true) }
+                    hasLiveDisplay()
+                } else false
+            }
+            if (restored) {
+                mainHandler.post { scheduleIdleRelease(); if (holds == 0) scheduleIdlePark(parkDelay) }
+            }
+            if (parkSoonFor == sessionId) parkSoonFor = null
         }
         if (!isAccessibilityNeeded()) {
             appContext?.let { com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(it, "turn_finished") }

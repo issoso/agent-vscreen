@@ -645,6 +645,7 @@ internal class Gate(
         .put("public_port", pubBoundPort)
         .put("public_internal_port", pubInternalPort)
         .put("stale_count", staleCount)
+        .put("beat_stale", isBeatStale())
         .put("wake_ok", wakeOk)
         .put("wake_fail", wakeFail)
         .put("not_ready", notReady)
@@ -950,8 +951,29 @@ internal class Gate(
             val cmds = buildWakeCommands()
             lastWakeCmds = cmds.map { it.joinToString(" ") }
             logInfo("wake start (beat_gap_ms=$beatGapMs, require_new_beat=$requireNewBeat, cmds=${lastWakeCmds.joinToString("; ")})")
+            var startFailed = false
             for (cmd in cmds) {
-                runCatching { shell.run(cmd, SHELL_TIMEOUT_MS) }
+                val rc = runCatching { shell.run(cmd, SHELL_TIMEOUT_MS) }.getOrElse {
+                    logWarn("wake cmd exception (${cmd.joinToString(" ")}): ${it.message}")
+                    -1
+                }
+                if (rc != 0) {
+                    logWarn("wake cmd rc=$rc: ${cmd.joinToString(" ")}")
+                    if (cmd.getOrNull(1) == "start-foreground-service") startFailed = true
+                }
+            }
+            var fallbackSent = false
+            fun sendFallbackBroadcast() {
+                val appPkg = pkg
+                if (fallbackSent || appPkg.isBlank()) return
+                fallbackSent = true
+                val fb = listOf("am", "broadcast", "-a", "com.kilon.agentvscreen.WAKE", "-n", "$appPkg/.host.WakeReceiver")
+                val rc = runCatching { shell.run(fb, SHELL_TIMEOUT_MS) }.getOrElse {
+                    logWarn("wake fallback broadcast exception: ${it.message}")
+                    -1
+                }
+                if (rc != 0) logWarn("wake fallback broadcast rc=$rc: ${fb.joinToString(" ")}")
+                else logInfo("wake fallback broadcast sent: ${fb.joinToString(" ")}")
             }
             fun beatArrived(): Boolean {
                 if (beatSeq.get() > beatBefore) return true
@@ -959,9 +981,18 @@ internal class Gate(
                 return false
             }
             woke = beatArrived()
+            if (!woke && startFailed) {
+                sendFallbackBroadcast()
+                woke = beatArrived()
+            }
             while (!woke && !stopped) {
                 val elapsed = clock.nowMs() - t0
                 if (elapsed >= WAKE_WAIT_MS) break
+                if (!fallbackSent && elapsed >= FALLBACK_WAKE_AFTER_MS) {
+                    sendFallbackBroadcast()
+                    woke = beatArrived()
+                    if (woke) break
+                }
                 val step = minOf(WAKE_POLL_MS, WAKE_WAIT_MS - elapsed)
                 try {
                     val customSleep = sleepFn
@@ -1152,7 +1183,8 @@ internal class Gate(
         const val TAILNET_WATCH_MS = 10_000L
         const val COPY_BUF_SIZE = 16_384
         const val WAKE_POLL_MS = 100L
-        const val WAKE_WAIT_MS = 3_000L
+        const val FALLBACK_WAKE_AFTER_MS = 2_000L
+        const val WAKE_WAIT_MS = 5_000L
         const val NOT_READY_HEAD_MAX = 16_384
         const val NOT_READY_READ_TIMEOUT_MS = 1_000
         const val MAX_CONSECUTIVE_WAKE_FAILS = 3

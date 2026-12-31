@@ -26,6 +26,7 @@ object A11yOnDemand {
     private const val PREF_FILE = "agent_vscreen"
     private const val KEY_ENABLED = "a11y_on_demand"
     private const val CONNECT_WAIT_MS = 2_500L
+    private const val ENABLE_TIMEOUT_BACKOFF_MS = 10_000L
     private const val RECOVER_WAIT_PRIV_MS = 15_000L
     private const val MANAGED_DISABLE_WINDOW_MS = 15_000L
 
@@ -37,6 +38,15 @@ object A11yOnDemand {
 
     @Volatile var lastEvent: String? = null; private set
     @Volatile private var lastManagedDisableMonoMs: Long = Long.MIN_VALUE
+    /** Set when [disableLocked] writes settings removal; cleared on [onServiceUnbound] or successful re-enable. */
+    @Volatile private var disabledPendingUnbind: Boolean = false
+    /** Per-display-generation backoff after [ensureEnabled] bind timeout so batch steps never stall 2.5s each. */
+    @Volatile private var lastEnableTimeoutMonoMs: Long = Long.MIN_VALUE
+    @Volatile private var lastEnableTimeoutGen: Long = -1L
+    /** Coalesces startup/reconnect recovery workers so at most one runs at a time. */
+    private val recoveryInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** Remembers a failed/skipped idle disable so recovery flushes automatically once privilege returns. */
+    private val pendingDisableCleanup = java.util.concurrent.atomic.AtomicBoolean(false)
 
     // Test seams (default to production implementations).
     @Volatile internal var shellRunner: (Array<String>, Long) -> ShizukuManager.ProcessResult =
@@ -45,6 +55,7 @@ object A11yOnDemand {
     @Volatile internal var isRootSleepingCheck: () -> Boolean = { Privileged.isRootSleeping() }
     @Volatile internal var connectedCheck: () -> Boolean = { VScreenAccessibilityService.getInstance() != null }
     @Volatile internal var neededCheck: () -> Boolean = { BackgroundOperation.isAccessibilityNeeded() }
+    @Volatile internal var displayGenProvider: () -> Long = { BackgroundOperation.state.value.generation }
     @Volatile internal var asyncRunner: (String, () -> Unit) -> Unit = { name, block ->
         Thread(block, name).apply { isDaemon = true }.start()
     }
@@ -72,10 +83,29 @@ object A11yOnDemand {
         isHiddenIdleCheck = { ctx ->
             ServiceControl.now(ctx) != ServiceControl.State.ON && !HostService.isAlive
         }
+        displayGenProvider = { BackgroundOperation.state.value.generation }
         _enabled.value = false
         lastEvent = null
         lastManagedDisableMonoMs = Long.MIN_VALUE
+        disabledPendingUnbind = false
+        lastEnableTimeoutMonoMs = Long.MIN_VALUE
+        lastEnableTimeoutGen = -1L
+        recoveryInFlight.set(false)
+        pendingDisableCleanup.set(false)
     }
+
+    /** Called by [VScreenAccessibilityService.onServiceConnected]. */
+    fun onServiceConnected() {
+        disabledPendingUnbind = false
+        lastEnableTimeoutMonoMs = Long.MIN_VALUE
+    }
+
+    /** Called by [VScreenAccessibilityService.onUnbind]. */
+    fun onServiceUnbound() {
+        disabledPendingUnbind = false
+    }
+
+    internal fun hasPendingDisableCleanupForTest(): Boolean = pendingDisableCleanup.get()
 
     private fun prefs(ctx: Context) =
         ctx.applicationContext.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
@@ -109,6 +139,9 @@ object A11yOnDemand {
         if (on) {
             disableIfIdleAsync(app, "setting_enabled", wakeSleepingRoot = true)
         } else {
+            pendingDisableCleanup.set(false)
+            disabledPendingUnbind = false
+            lastEnableTimeoutMonoMs = Long.MIN_VALUE
             restoreAfterOptOutAsync(app)
         }
     }
@@ -134,7 +167,18 @@ object A11yOnDemand {
                 lastEvent = "enable skipped ($why): no longer needed"
                 return false
             }
-            if (connectedCheck()) return true
+            // Do NOT trust a pre-unbind connected instance while our own disable removal is still in flight.
+            if (connectedCheck() && !disabledPendingUnbind) return true
+            val curGen = displayGenProvider()
+            val timeoutAt = lastEnableTimeoutMonoMs
+            if (!disabledPendingUnbind &&
+                timeoutAt != Long.MIN_VALUE &&
+                lastEnableTimeoutGen == curGen &&
+                (Clock.monoMs() - timeoutAt) in 0L until ENABLE_TIMEOUT_BACKOFF_MS
+            ) {
+                lastEvent = "enable backed off ($why)"
+                return false
+            }
             if (!privilegeReady()) {
                 lastEvent = "enable skipped ($why): privilege not ready"
                 AppLogger.warning(TAG, lastEvent!!)
@@ -165,11 +209,19 @@ object A11yOnDemand {
                 AppLogger.warning(TAG, lastEvent!!)
                 return false
             }
+            disabledPendingUnbind = false
+            pendingDisableCleanup.set(false)
             val ok = waitConnected(waitMs)
             // Guard against concurrent teardown while we were enabling/waiting: never leave a11y stuck ON.
             if (isEnabled(app) && !neededCheck()) {
                 disableLocked(app, "enable_raced_with_idle", force = true)
                 return false
+            }
+            if (ok) {
+                lastEnableTimeoutMonoMs = Long.MIN_VALUE
+            } else {
+                lastEnableTimeoutMonoMs = Clock.monoMs()
+                lastEnableTimeoutGen = curGen
             }
             lastEvent = "enabled ($why): connected=$ok"
             AppLogger.info(TAG, lastEvent!!)
@@ -216,12 +268,14 @@ object A11yOnDemand {
             return false
         }
         if (!privilegeReady()) {
+            pendingDisableCleanup.set(true)
             lastEvent = "disable skipped ($why): privilege not ready"
             AppLogger.warning(TAG, lastEvent!!)
             return false
         }
         val getRes = shellRunner(AccessibilityServicesList.getServicesCommand(), 5_000L)
         if (getRes.exitCode != 0) {
+            pendingDisableCleanup.set(true)
             lastEvent = "disable aborted ($why): failed to read settings (${getRes.combined.take(80)})"
             AppLogger.warning(TAG, lastEvent!!)
             return false
@@ -234,30 +288,54 @@ object A11yOnDemand {
         }
         if (plan.changed) {
             lastManagedDisableMonoMs = Clock.monoMs()
+            disabledPendingUnbind = true
             val cmds = plan.commands()
             val listRes = shellRunner(cmds[0], 5_000L)
             if (listRes.exitCode != 0) {
+                disabledPendingUnbind = false
+                pendingDisableCleanup.set(true)
                 lastEvent = "disable failed ($why): ${listRes.combined.take(80)}"
                 AppLogger.warning(TAG, lastEvent!!)
                 return false
             }
             val flagRes = shellRunner(cmds[1], 5_000L)
             val ok = flagRes.exitCode == 0
+            if (ok) {
+                pendingDisableCleanup.set(false)
+                lastEnableTimeoutMonoMs = Long.MIN_VALUE
+            } else {
+                pendingDisableCleanup.set(true)
+            }
             lastEvent = if (ok) "disabled ($why): remaining=${plan.services.size}" else "disable failed ($why): ${flagRes.combined.take(80)}"
             AppLogger.info(TAG, lastEvent!!)
             return ok
         }
         if (plan.services.isEmpty()) {
             val flagGetRes = shellRunner(AccessibilityServicesList.getEnabledFlagCommand(), 5_000L)
-            if (flagGetRes.exitCode == 0 && flagGetRes.stdout.trim() == "1") {
+            if (flagGetRes.exitCode != 0) {
+                pendingDisableCleanup.set(true)
+                lastEvent = "disable aborted ($why): failed to read flag (${flagGetRes.combined.take(80)})"
+                AppLogger.warning(TAG, lastEvent!!)
+                return false
+            }
+            if (flagGetRes.stdout.trim() == "1") {
                 lastManagedDisableMonoMs = Clock.monoMs()
+                disabledPendingUnbind = true
                 val flagRes = shellRunner(AccessibilityServicesList.disableFlagCommand(), 5_000L)
                 val ok = flagRes.exitCode == 0
+                if (ok) {
+                    pendingDisableCleanup.set(false)
+                    lastEnableTimeoutMonoMs = Long.MIN_VALUE
+                } else {
+                    disabledPendingUnbind = false
+                    pendingDisableCleanup.set(true)
+                }
                 lastEvent = if (ok) "cleared stale accessibility_enabled ($why)" else "clear flag failed ($why): ${flagRes.combined.take(80)}"
                 AppLogger.info(TAG, lastEvent!!)
                 return ok
             }
         }
+        pendingDisableCleanup.set(false)
         lastEvent = "already off ($why): remaining=${plan.services.size}"
         return true
     }
@@ -295,24 +373,36 @@ object A11yOnDemand {
         }
     }
 
+    /** Flush a deferred idle disable once privilege recovers after a transient `NOT_CONNECTED`. */
+    fun flushPendingDisableAsync(ctx: Context, why: String = "privilege_recovered") {
+        val app = ctx.applicationContext
+        if (!pendingDisableCleanup.get() || !isEnabled(app)) return
+        disableIfIdleAsync(app, why)
+    }
+
     /**
      * Crash-recovery cleanup when the app or [HostService] starts idle (or [VScreenAccessibilityService] binds idle)
-     * with on-demand accessibility enabled. Waits boundedly for privilege before cleaning up any stale entry.
+     * with on-demand accessibility enabled. Coalesced via [recoveryInFlight] so at most one worker runs at a time.
      */
     fun cleanupStaleOnStartAsync(ctx: Context, why: String = "service_start", waitPrivMs: Long = RECOVER_WAIT_PRIV_MS) {
         val app = ctx.applicationContext
         if (!isEnabled(app)) return
+        if (!recoveryInFlight.compareAndSet(false, true)) return
         asyncRunner("a11y-on-demand-recover") {
-            quiet("a11y-on-demand-recover:$why") {
-                val wait = Clock.Wait(waitPrivMs)
-                while (!privilegeReady() && !neededCheck() && isEnabled(app)) {
-                    val left = wait.remainingMs(250L)
-                    if (left == 0L) break
-                    Thread.sleep(left)
+            try {
+                quiet("a11y-on-demand-recover:$why") {
+                    val wait = Clock.Wait(waitPrivMs)
+                    while (!privilegeReady() && !neededCheck() && isEnabled(app)) {
+                        val left = wait.remainingMs(250L)
+                        if (left == 0L) break
+                        Thread.sleep(left)
+                    }
+                    if (isEnabled(app) && !neededCheck() && privilegeReady()) {
+                        disableIfIdle(app, why)
+                    }
                 }
-                if (isEnabled(app) && !neededCheck() && privilegeReady()) {
-                    disableIfIdle(app, why)
-                }
+            } finally {
+                recoveryInFlight.set(false)
             }
         }
     }

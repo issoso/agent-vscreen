@@ -104,6 +104,7 @@ class VScreenAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         instance = this
         connection.value = true
+        A11yOnDemand.onServiceConnected()
         AppLogger.info("A11y", "connected")
         com.kilon.agentvscreen.ui.Overlay.rehost()
         WaitingPill.rehost()
@@ -114,6 +115,7 @@ class VScreenAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         instance = null
         connection.value = false
+        A11yOnDemand.onServiceUnbound()
         A11yHeal.onLost(applicationContext)
         com.kilon.agentvscreen.ui.Overlay.rehost()
         WaitingPill.rehost()

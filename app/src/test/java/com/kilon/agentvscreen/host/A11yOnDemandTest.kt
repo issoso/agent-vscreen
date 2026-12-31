@@ -898,4 +898,187 @@ class A11yOnDemandTest {
             grantCalls.any { it.size >= 4 && it[1] == "put" && it[3] == "enabled_accessibility_services" },
         )
     }
+
+    // ── #71 real-device freeze & race regressions ──────────────────────────
+
+    @Test
+    fun ensureEnabledDoesNotFastReturnWhileDisabledPendingUnbindAndBacksOffPerGeneration() {
+        val calls = mutableListOf<List<String>>()
+        var connected = true
+        var needed = false
+        var gen = 1L
+        var mono = 10_000L
+
+        A11yOnDemand.privilegeReady = { true }
+        A11yOnDemand.connectedCheck = { connected }
+        A11yOnDemand.neededCheck = { needed }
+        A11yOnDemand.displayGenProvider = { gen }
+        A11yOnDemand.shellRunner = { argv, _ ->
+            calls += argv.toList()
+            if (argv.contentEquals(AccessibilityServicesList.getServicesCommand())) okRes(ownFull) else okRes()
+        }
+        A11yOnDemand.setEnabled(app, true)
+
+        // 1) disableIfIdle wrote removal, setting disabledPendingUnbind = true, while system onUnbind hasn't fired yet (connected == true).
+        calls.clear()
+        assertTrue(A11yOnDemand.disableIfIdle(app, "idle_before_rebind"))
+        assertTrue(calls.any { it == listOf("settings", "delete", "secure", "enabled_accessibility_services") })
+
+        // New action arrives BEFORE onUnbind fires: connectedCheck() is still true, but ensureEnabled MUST re-write settings!
+        calls.clear()
+        needed = true
+        A11yOnDemand.shellRunner = { argv, _ ->
+            calls += argv.toList()
+            if (argv.contentEquals(AccessibilityServicesList.getServicesCommand())) okRes("null") else okRes()
+        }
+        assertTrue(A11yOnDemand.ensureEnabled(app, "re_enable_before_unbind", waitMs = 20L))
+        assertTrue(
+            "ensureEnabled must re-write enabled_accessibility_services while disabledPendingUnbind is true",
+            calls.any { it == listOf("settings", "put", "secure", "enabled_accessibility_services", ownFull) },
+        )
+
+        // After re-enable cleared disabledPendingUnbind (or after onServiceUnbound/onServiceConnected), fast-return works again.
+        calls.clear()
+        assertTrue(A11yOnDemand.ensureEnabled(app, "fast_return_after_reenable", waitMs = 20L))
+        assertTrue("Expected zero shell calls on fast-return", calls.isEmpty())
+
+        // Verify onServiceUnbound also clears disabledPendingUnbind.
+        needed = false
+        A11yOnDemand.shellRunner = { argv, _ ->
+            calls += argv.toList()
+            if (argv.contentEquals(AccessibilityServicesList.getServicesCommand())) okRes(ownFull) else okRes()
+        }
+        assertTrue(A11yOnDemand.disableIfIdle(app, "idle_before_unbind_cb"))
+        A11yOnDemand.onServiceUnbound()
+        calls.clear()
+        needed = true
+        assertTrue(A11yOnDemand.ensureEnabled(app, "fast_return_after_unbind_cb", waitMs = 20L))
+        assertTrue(calls.isEmpty())
+
+        // 2) Per-generation bind timeout backoff: when bind times out, same-gen calls within 10s skip shell writes.
+        connected = false
+        A11yOnDemand.shellRunner = { argv, _ ->
+            calls += argv.toList()
+            if (argv.contentEquals(AccessibilityServicesList.getServicesCommand())) okRes("null") else okRes()
+        }
+        Clock.withSourcesForTest(mono = { mono }, wall = { 1_700_000_000_000L }) {
+            calls.clear()
+            assertFalse(A11yOnDemand.ensureEnabled(app, "step_1_timeout", waitMs = 5L))
+            assertTrue("First attempt should have written settings", calls.isNotEmpty())
+
+            // Same generation, 2s later -> backed off immediately with ZERO shell calls.
+            calls.clear()
+            mono += 2_000L
+            assertFalse(A11yOnDemand.ensureEnabled(app, "step_2_backed_off", waitMs = 500L))
+            assertTrue("Same-gen call inside 10s backoff must make zero shell calls", calls.isEmpty())
+
+            // Display generation bumps -> backoff is bypassed immediately.
+            gen = 2L
+            assertFalse(A11yOnDemand.ensureEnabled(app, "new_gen_retries", waitMs = 5L))
+            assertTrue("New display generation must retry immediately", calls.isNotEmpty())
+
+            // Same gen 2, inside backoff -> skipped.
+            calls.clear()
+            mono += 5_000L
+            assertFalse(A11yOnDemand.ensureEnabled(app, "gen2_backed_off", waitMs = 500L))
+            assertTrue(calls.isEmpty())
+
+            // Advance past 10s backoff -> retries again.
+            mono += 5_000L
+            assertFalse(A11yOnDemand.ensureEnabled(app, "after_backoff_window", waitMs = 5L))
+            assertTrue("Call after 10s backoff window must retry", calls.isNotEmpty())
+
+            // onServiceConnected clears backoff immediately.
+            calls.clear()
+            A11yOnDemand.onServiceConnected()
+            assertFalse(A11yOnDemand.ensureEnabled(app, "after_connected_cb", waitMs = 5L))
+            assertTrue("onServiceConnected must clear timeout backoff", calls.isNotEmpty())
+        }
+    }
+
+    @Test
+    fun cleanupStaleOnStartAsyncCoalescesConcurrentCalls() {
+        A11yOnDemand.privilegeReady = { true }
+        A11yOnDemand.neededCheck = { false }
+        app.getSharedPreferences("agent_vscreen", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("a11y_on_demand", true).commit()
+
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val workersSpawned = AtomicInteger(0)
+        val threads = mutableListOf<Thread>()
+        A11yOnDemand.asyncRunner = { name, block ->
+            workersSpawned.incrementAndGet()
+            val t = Thread(block, name).apply { isDaemon = true; start() }
+            synchronized(threads) { threads += t }
+        }
+        A11yOnDemand.shellRunner = { argv, _ ->
+            if (argv.contentEquals(AccessibilityServicesList.getServicesCommand())) {
+                started.countDown()
+                release.await(3, TimeUnit.SECONDS)
+                okRes("null")
+            } else okRes("0")
+        }
+
+        A11yOnDemand.cleanupStaleOnStartAsync(app, "first", waitPrivMs = 50L)
+        assertTrue(started.await(2, TimeUnit.SECONDS))
+        A11yOnDemand.cleanupStaleOnStartAsync(app, "second_coalesced", waitPrivMs = 50L)
+        A11yOnDemand.cleanupStaleOnStartAsync(app, "third_coalesced", waitPrivMs = 50L)
+        assertEquals("Concurrent startup recoveries must coalesce into 1 worker", 1, workersSpawned.get())
+
+        release.countDown()
+        synchronized(threads) { threads.toList() }.forEach { it.join(3_000) }
+
+        // After first finishes, recoveryInFlight is cleared so a subsequent recovery can run.
+        A11yOnDemand.cleanupStaleOnStartAsync(app, "after_finish", waitPrivMs = 50L)
+        synchronized(threads) { threads.toList() }.forEach { it.join(3_000) }
+        assertEquals("Subsequent recovery after completion must run", 2, workersSpawned.get())
+    }
+
+    @Test
+    fun postNotConnectedDoneRestoresIdleAndPrivilegedRecoveryFlushesPendingDisableCleanup() {
+        val calls = mutableListOf<List<String>>()
+        A11yOnDemand.neededCheck = { BackgroundOperation.isAccessibilityNeeded() }
+        A11yOnDemand.privilegeReady = { false }
+        A11yOnDemand.shellRunner = { argv, _ ->
+            calls += argv.toList()
+            if (argv.contentEquals(AccessibilityServicesList.getServicesCommand())) okRes(ownFull) else okRes()
+        }
+        app.getSharedPreferences("agent_vscreen", android.content.Context.MODE_PRIVATE)
+            .edit().putBoolean("a11y_on_demand", true).commit()
+
+        // 1) Simulate post-NOT_CONNECTED `done`: display is gone (liveDisplayOverrideForTest = false),
+        //    ownerSessionId differs, idle was stuck false, and privilege is momentarily NOT ready.
+        BackgroundOperation.liveDisplayOverrideForTest = false
+        BackgroundOperation.updateStateForTest { it.copy(enabled = true, ownerSessionId = "other-sess", idle = false, takeoverSessionId = null) }
+        BackgroundOperation.onTaskFinished("s1")
+
+        assertTrue("onTaskFinished must restore idle=true even when display is gone or owner differs", BackgroundOperation.state.value.idle)
+        assertFalse(BackgroundOperation.isAccessibilityNeeded())
+        assertTrue("Failed/unprivileged idle disable must set pendingDisableCleanup", A11yOnDemand.hasPendingDisableCleanupForTest())
+        assertTrue("No shell calls while privilege is down", calls.isEmpty())
+
+        // 2) Privilege recovers -> Privileged.recompute() triggers A11yOnDemand.flushPendingDisableAsync automatically.
+        A11yOnDemand.privilegeReady = { Privileged.isReady() }
+        makeRootReady()
+        assertFalse("Pending disable cleanup must be cleared after privilege recovery flush", A11yOnDemand.hasPendingDisableCleanupForTest())
+        assertTrue(
+            "Expected settings delete after privilege recovery",
+            calls.any { it == listOf("settings", "delete", "secure", "enabled_accessibility_services") },
+        )
+        assertTrue(
+            "Expected accessibility_enabled=0 after privilege recovery",
+            calls.any { it == listOf("settings", "put", "secure", "accessibility_enabled", "0") },
+        )
+    }
+
+    @Test
+    fun serviceControlShouldProceedAfterA11yCleanupGuardsToctou() {
+        val gen = ServiceControl.currentSleepGenForTest()
+        assertTrue(ServiceControl.shouldProceedAfterA11yCleanup(gen, ServiceControl.State.HIDDEN, alive = false, a11yNeeded = false))
+        assertFalse("Must abort sleep when a11y became needed during cleanup", ServiceControl.shouldProceedAfterA11yCleanup(gen, ServiceControl.State.HIDDEN, alive = false, a11yNeeded = true))
+        assertFalse("Must abort sleep when HostService came alive", ServiceControl.shouldProceedAfterA11yCleanup(gen, ServiceControl.State.HIDDEN, alive = true, a11yNeeded = false))
+        assertFalse("Must abort sleep when mode changed to ON", ServiceControl.shouldProceedAfterA11yCleanup(gen, ServiceControl.State.ON, alive = false, a11yNeeded = false))
+        assertFalse("Must abort sleep when sleepGen advanced", ServiceControl.shouldProceedAfterA11yCleanup(gen + 1L, ServiceControl.State.HIDDEN, alive = false, a11yNeeded = false))
+    }
 }

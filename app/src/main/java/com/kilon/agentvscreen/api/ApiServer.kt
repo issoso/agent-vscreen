@@ -450,16 +450,31 @@ class ApiServer(private val ctx: Context) {
      * user opened the app; switching to Always on fixed it): "running" only said our own socket was open, not that the
      * port agents connect to answered (behind the Gate it is another process). This asks the port itself.
      */
+    @Volatile internal var gateStatusProbeForTest: (() -> String?)? = null
+
+    internal fun setGateStateForTest(ss: ServerSocket?, port: Int, viaGate: Boolean) {
+        server = ss
+        boundPort = port
+        usingGate = viaGate
+    }
+
     internal fun reachable(): Boolean {
         if (!running) return false
         val p = boundPort.takeIf { it > 0 } ?: return false
         if (usingGate) {
             // Query Gate over Binder instead of opening a TCP socket to 127.0.0.1:p,
-            // because a TCP connection to Gate's port wakes On-Demand HostService!
-            val gatePort = com.kilon.agentvscreen.core.VScreenRemoteDisplay.gateStatusIfConnected()
-                ?.let { raw -> runCatching { JSONObject(raw).optInt("port", 0) }.getOrDefault(0) } ?: 0
-            if (gatePort == p) return true
+            // because a TCP connection to Gate's port falsely succeeds even when Gate is stale/detached
+            // (and wakes On-Demand HostService). Never fall through to raw TCP when usingGate == true.
+            val probe = gateStatusProbeForTest
+            val raw = (if (probe != null) probe() else com.kilon.agentvscreen.core.VScreenRemoteDisplay.gateStatusIfConnected())
+                ?: return false
+            val json = runCatching { JSONObject(raw) }.getOrNull() ?: return false
+            val gatePort = json.optInt("port", 0)
+            val stale = json.optBoolean("beat_stale", false)
+            return gatePort == p && !stale
         }
+        // Detached from Gate while privileged backend is ready: mark unreachable so heal() re-attaches via Gate.
+        if (com.kilon.agentvscreen.host.Privileged.isReady()) return false
         return runCatching {
             Socket().use { it.connect(InetSocketAddress(InetAddress.getByName("127.0.0.1"), p), 800) }
             true

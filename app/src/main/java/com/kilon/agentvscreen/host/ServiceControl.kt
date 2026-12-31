@@ -44,6 +44,9 @@ object ServiceControl {
     internal fun shouldFinishOnDemandSleep(gen: Long, state: State, alive: Boolean): Boolean =
         gen == sleepGen.get() && state == State.HIDDEN && !alive
 
+    internal fun shouldProceedAfterA11yCleanup(gen: Long, state: State, alive: Boolean, a11yNeeded: Boolean): Boolean =
+        shouldFinishOnDemandSleep(gen, state, alive) && !a11yNeeded
+
     fun now(ctx: Context): State = when {
         ThermalGuard.locked -> State.BLOCKED
         Prefs.serviceOn(ctx) -> State.ON
@@ -166,6 +169,7 @@ object ServiceControl {
             runCatching { Thread.sleep(1_500) }
             if (!Prefs.blocked(app)) return@Thread
             runCatching { A11yOnDemand.disableIfIdle(app, "service_block", force = true) }
+            if (!Prefs.blocked(app)) return@Thread
             runCatching { com.kilon.agentvscreen.core.VScreenRemoteDisplay.shutdown(forSleep = true) }
             exitWhenUnseen(app)
         }, "vscreen-off").apply { isDaemon = true }.start()
@@ -300,6 +304,7 @@ object ServiceControl {
             runCatching { Thread.sleep(1_500) }
             if (!shouldFinishOnDemandSleep(gen, now(app), HostService.isAlive)) return@Thread
             runCatching { A11yOnDemand.disableIfIdle(app, "on_demand_sleep") }
+            if (!shouldProceedAfterA11yCleanup(gen, now(app), HostService.isAlive, BackgroundOperation.isAccessibilityNeeded())) return@Thread
             runCatching { com.kilon.agentvscreen.core.VScreenRemoteDisplay.sleep() }
             AppLogger.info("ServiceControl", "on demand: screens released, Gate kept")
         }, "vscreen-on-demand-sleep").apply { isDaemon = true }.start()

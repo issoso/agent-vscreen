@@ -36,6 +36,7 @@ object Privileged {
     private const val K_VIA = "via"
 
     @Volatile private var prefs: android.content.SharedPreferences? = null
+    @Volatile private var appCtx: Context? = null
     @Volatile var via: Via = Via.SHIZUKU; private set
 
     private val _snapshot = MutableStateFlow(Snapshot(Via.SHIZUKU, ShizukuManager.State.NOT_INSTALLED))
@@ -43,6 +44,7 @@ object Privileged {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Synchronized fun init(app: Application) {
+        appCtx = app.applicationContext
         if (prefs != null) return
         val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         prefs = p
@@ -60,11 +62,11 @@ object Privileged {
     /** True when Root was authorized and intentionally stopped for on-demand sleep (or waking back up from it). */
     fun isRootSleeping(): Boolean = via == Via.ROOT && RootBackend.isSleepingOrWaking()
 
-    /** Restart Root when it is sleeping on demand (or also from IDLE when coming back from Off). */
+    /** Restart Root when it is sleeping on demand (or also from IDLE/FAILED on explicit wake/restart). */
     fun wakeRootIfNeeded(ctx: Context, reason: String, includeIdle: Boolean = false) {
         if (via != Via.ROOT || RootBackend.binder?.isBinderAlive == true) return
         val p = RootBackend.phase
-        if (p == RootBackend.Phase.SLEEPING || (includeIdle && p == RootBackend.Phase.IDLE)) {
+        if (p == RootBackend.Phase.SLEEPING || (includeIdle && (p == RootBackend.Phase.IDLE || p == RootBackend.Phase.FAILED))) {
             RootBackend.start(ctx, reason)
         }
     }
@@ -153,7 +155,12 @@ object Privileged {
         _snapshot.value = next
         // The first reading is logged too (it equals the placeholder when Shizuku is missing): support and CI read it.
         if (!announced || prev.via != next.via || prev.state != next.state) AppLogger.info("Privileged", "via=${next.via.key} state=${next.state} ${next.label}")
-        if (prev.via != next.via || prev.state != next.state) HostService.server?.onPrivilegeChanged()
+        if (prev.via != next.via || prev.state != next.state) {
+            HostService.server?.onPrivilegeChanged()
+            if (next.state == ShizukuManager.State.READY) {
+                appCtx?.let { A11yOnDemand.flushPendingDisableAsync(it, "privilege_recovered") }
+            }
+        }
         announced = true
     }
 
