@@ -129,6 +129,10 @@ object BackgroundOperation {
 
     @Volatile internal var appContext: Context? = null
         private set
+
+    internal fun setAppContextForTest(context: Context) {
+        appContext = context.applicationContext
+    }
     private lateinit var prefs: SharedPreferences
     private val lock = Any()
     @Volatile private var display: VScreenDisplay? = null
@@ -450,7 +454,7 @@ object BackgroundOperation {
         com.kilon.agentvscreen.cmd.Draft.init(context)
         onScreenReleased {
             Thread { runCatching { VScreenMute.restoreAll() } }.apply { isDaemon = true; name = "vscreen-unmute" }.start()
-            com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(context.applicationContext, "screen_released")
+            appContext?.let { com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(it, "screen_released") }
         }
         runCatching {
             val home = context.packageManager.resolveActivity(

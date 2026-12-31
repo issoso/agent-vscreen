@@ -61,6 +61,7 @@ class A11yOnDemandTest {
         ThermalGuard.init(app)
         Privileged.init(app)
         BackgroundOperation.init(app)
+        BackgroundOperation.setAppContextForTest(app)
         prevBgState = BackgroundOperation.state.value
         prevShellRunner = VScreenShell.runner
         app.getSharedPreferences("agent_vscreen", android.content.Context.MODE_PRIVATE).edit().clear().commit()
