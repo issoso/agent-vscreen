@@ -194,7 +194,8 @@ class HostService : Service() {
         Overlay.attach(applicationContext)
         WaitingPill.attach(applicationContext)
         Presence.start(applicationContext)
-        A11yHeal.maybeHeal(applicationContext, "service start")
+        if (A11yOnDemand.isEnabled(applicationContext)) A11yOnDemand.cleanupStaleOnStartAsync(applicationContext, "service_start")
+        else A11yHeal.maybeHeal(applicationContext, "service start")
         Tailnet.sync(applicationContext)
         PublicAccess.sync(applicationContext)
         com.kilon.agentvscreen.core.VScreenPower.heal(applicationContext, "service start")
@@ -422,6 +423,9 @@ class HostService : Service() {
         if (mode == ServiceControl.State.BLOCKED) dropServer() else server?.onChange = null
         Liveness.serviceGone()
         if (!Prefs.serviceOn(this)) BackgroundOperation.setEnabled(false)
+        if (A11yOnDemand.isEnabled(applicationContext)) {
+            A11yOnDemand.disableIfIdleAsync(applicationContext, "host_destroy", force = mode == ServiceControl.State.BLOCKED)
+        }
         com.kilon.agentvscreen.host.quiet("HostService:model-release") { com.kilon.agentvscreen.core.ModelIdle.releaseAll() }
         if (mode == ServiceControl.State.HIDDEN) {
             runCatching { Wake.arm(applicationContext) }

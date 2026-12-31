@@ -13,11 +13,8 @@ import com.kilon.agentvscreen.tr
  * asked). The doing is here.
  */
 object Heal {
-    private fun comp(ctx: Context) = "${ctx.packageName}/${VScreenAccessibilityService::class.java.name}"
-
-    private fun enabledList(): List<String> =
-        VScreenShell.run(arrayOf("settings", "get", "secure", "enabled_accessibility_services")).stdout.trim()
-            .split(':').filter { it.isNotBlank() && it != "null" }
+    private fun readEnabledServices(): ShizukuManager.ProcessResult =
+        VScreenShell.run(AccessibilityServicesList.getServicesCommand())
 
     private fun connected(waitMs: Long): Boolean {
         val wait = Clock.Wait(waitMs)
@@ -38,16 +35,26 @@ object Heal {
             val srcName = Privileged.name()
             return false to tr(S.heal_fix_first_fix_no_privilege, srcName)
         }
-        val me = comp(ctx)
-        val rest = enabledList().filter { it != me }
-        if (restart) {
-            if (rest.isEmpty()) VScreenShell.run(arrayOf("settings", "delete", "secure", "enabled_accessibility_services"))
-            else VScreenShell.run(arrayOf("settings", "put", "secure", "enabled_accessibility_services", rest.joinToString(":")))
+        val pkg = ctx.packageName
+        val cls = VScreenAccessibilityService::class.java.name
+        val read = readEnabledServices()
+        if (read.exitCode != 0) return false to tr(S.heal_accessibility_writing_system_settings_fa, read.combined.take(80))
+        val raw = read.stdout
+        val baseRaw = if (restart) {
+            val off = AccessibilityServicesList.withDisabled(raw, pkg, cls)
+            val offVal = off.settingValue
+            if (offVal == null) VScreenShell.run(arrayOf("settings", "delete", "secure", "enabled_accessibility_services"))
+            else VScreenShell.run(arrayOf("settings", "put", "secure", "enabled_accessibility_services", offVal))
             Thread.sleep(500)
+            offVal
+        } else {
+            raw
         }
-        // Writing the list (ours last) also re-binds a crashed service.
-        val w = VScreenShell.run(arrayOf("settings", "put", "secure", "enabled_accessibility_services", (rest + me).joinToString(":")))
-        VScreenShell.run(arrayOf("settings", "put", "secure", "accessibility_enabled", "1"))
+        // Writing the list (canonicalized, deduplicated across short/full forms) also re-binds a crashed service.
+        val on = AccessibilityServicesList.withEnabled(baseRaw, pkg, cls)
+        val cmds = on.commands()
+        val w = VScreenShell.run(cmds[0])
+        VScreenShell.run(cmds[1])
         if (w.exitCode != 0) return false to tr(S.heal_accessibility_writing_system_settings_fa, w.combined.take(80))
         return if (connected(4_000)) true to tr(S.heal_accessibility_turned_on_other_accessibil)
         else false to tr(S.heal_accessibility_the_setting_was_written)

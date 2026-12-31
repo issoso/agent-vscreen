@@ -165,6 +165,7 @@ object ServiceControl {
             // otherwise outlives us so a restarted app can adopt its screen), then our own process when unseen.
             runCatching { Thread.sleep(1_500) }
             if (!Prefs.blocked(app)) return@Thread
+            runCatching { A11yOnDemand.disableIfIdle(app, "service_block", force = true) }
             runCatching { com.kilon.agentvscreen.core.VScreenRemoteDisplay.shutdown(forSleep = true) }
             exitWhenUnseen(app)
         }, "vscreen-off").apply { isDaemon = true }.start()
@@ -298,6 +299,7 @@ object ServiceControl {
         Thread({
             runCatching { Thread.sleep(1_500) }
             if (!shouldFinishOnDemandSleep(gen, now(app), HostService.isAlive)) return@Thread
+            runCatching { A11yOnDemand.disableIfIdle(app, "on_demand_sleep") }
             runCatching { com.kilon.agentvscreen.core.VScreenRemoteDisplay.sleep() }
             AppLogger.info("ServiceControl", "on demand: screens released, Gate kept")
         }, "vscreen-on-demand-sleep").apply { isDaemon = true }.start()

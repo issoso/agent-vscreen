@@ -94,11 +94,13 @@ internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): Nati
         .put("privilege", s.privilege.name)
         .put("needs_adb", false)
         .put("accessibility_connected", a11y)
+        .put("accessibility_on_demand", com.kilon.agentvscreen.host.A11yOnDemand.isEnabled(context))
         .put("host", com.kilon.agentvscreen.host.Liveness.json()
             .put("http_error", com.kilon.agentvscreen.host.HostService.server?.lastError ?: JSONObject.NULL)
             .put("port", com.kilon.agentvscreen.host.HostService.server?.boundPort ?: 0)
             .put("port_note", com.kilon.agentvscreen.host.HostService.server?.portNote ?: JSONObject.NULL))
         .put("accessibility_auto", com.kilon.agentvscreen.host.A11yHeal.let { h -> when {
+            com.kilon.agentvscreen.host.A11yOnDemand.isEnabled(context) -> tr(S.vscreen_screen_commands_a11y_on_demand_auto)
             h.userOff(context) -> tr(S.vscreen_screen_commands_turned_off_by_the_user)
             h.blocked(context) -> tr(S.vscreen_screen_commands_the_system_blocks_the_write)
             h.wanted(context) -> tr(S.vscreen_screen_commands_turned_on_again_automatically_when)
@@ -307,6 +309,9 @@ internal fun VScreenOffloadHandler.fixOne(sid: String?, code: String, args: Offl
         }
         "no_accessibility" -> {
             if (a11yLive()) return true to tr(S.vscreen_screen_commands_the_accessibility_service_is_connected)
+            if (com.kilon.agentvscreen.host.A11yOnDemand.isEnabled(context) && !BackgroundOperation.isAccessibilityNeeded()) {
+                return true to tr(S.vscreen_screen_commands_a11y_on_demand_standby)
+            }
             com.kilon.agentvscreen.host.Heal.accessibility(context)
         }
         "accessibility_cannot_see_display", "a11y_not_ready" -> {
@@ -394,7 +399,15 @@ internal fun VScreenOffloadHandler.capabilities(d: VScreenDisplay?): JSONObject 
     o.put("ocr", VScreenOcr.engineInfo())
     o.put("with_user", org.json.JSONArray(com.kilon.agentvscreen.core.VScreenOwnership.given.value.values.map { g ->
         JSONObject().put("app", g.pkg).put("since", g.at).put("why", g.why) }))
-    o.put("accessibility", if (a11yLive()) tr(S.vscreen_screen_commands_connected_widget_tree_available) else tr(S.vscreen_screen_commands_not_connected_ocr_vision_only))
+    o.put(
+        "accessibility",
+        when {
+            a11yLive() -> tr(S.vscreen_screen_commands_connected_widget_tree_available)
+            com.kilon.agentvscreen.host.A11yOnDemand.isEnabled(context) && !BackgroundOperation.isAccessibilityNeeded() ->
+                tr(S.vscreen_screen_commands_a11y_on_demand_standby)
+            else -> tr(S.vscreen_screen_commands_not_connected_ocr_vision_only)
+        },
+    )
     o.put("vision", tr(S.vscreen_screen_commands_the_caller_s_model_looks))
     o.put("orientation", if (d == null) "-" else run { val src = d.geometryJson().optString("turn_source"); tr(S.vscreen_screen_commands_rotated_picture_turned_upright, d.rotation * 90, d.bufferTurn, src) })
     o.put("clipboard", tr(S.vscreen_screen_commands_non_ascii_text_goes_through))

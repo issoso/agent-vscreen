@@ -411,6 +411,7 @@ object BackgroundOperation {
             display?.takeIf { it.parked }?.let { d -> runCatching { unpark(d) } }
         } else if (now == 0 && _state.value.idle && display != null) {
             mainHandler.post { scheduleIdleRelease(); scheduleIdlePark() }
+            if (!isAccessibilityNeeded()) appContext?.let { com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(it, "hold_released") }
         }
     }
 
@@ -423,6 +424,7 @@ object BackgroundOperation {
         if (_state.value.ownerSessionId == sid && display != null) {
             _state.update { it.copy(operating = false, idle = true) }
             mainHandler.post { scheduleIdleRelease(); if (holds == 0) scheduleIdlePark() }
+            if (holds == 0 && !isAccessibilityNeeded()) appContext?.let { com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(it, "background_done") }
         }
     }
 
@@ -444,8 +446,12 @@ object BackgroundOperation {
         // Apps muted on the background screen: the screen service owns their sound and gives it back by itself (also when
         // this app dies or is uninstalled); a release here only makes it immediate.
         VScreenMute.init(context)
+        com.kilon.agentvscreen.host.A11yOnDemand.load(context)
         com.kilon.agentvscreen.cmd.Draft.init(context)
-        onScreenReleased { Thread { runCatching { VScreenMute.restoreAll() } }.apply { isDaemon = true; name = "vscreen-unmute" }.start() }
+        onScreenReleased {
+            Thread { runCatching { VScreenMute.restoreAll() } }.apply { isDaemon = true; name = "vscreen-unmute" }.start()
+            com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(context.applicationContext, "screen_released")
+        }
         runCatching {
             val home = context.packageManager.resolveActivity(
                 android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME), 0,
@@ -644,6 +650,7 @@ object BackgroundOperation {
                 note = reason,
             )
         }
+        appContext?.let { com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(it, "stop_and_release") }
     }
 
     /** Apps whose resolution downscaling we turned off for the background screen; restored on release. */
@@ -676,6 +683,17 @@ object BackgroundOperation {
      * Zero while an agent is thinking between commands: background work (recording, reading) may slow down then.
      */
     @Volatile var commandsInFlight: Int = 0
+
+    /** True while a live background screen session (or an in-progress orientation rebuild) needs accessibility on. */
+    @Volatile private var rebuilding = false
+
+    fun isAccessibilityNeeded(): Boolean {
+        if (rebuilding) return true
+        val s = _state.value
+        val hasLiveDisplay = display?.takeIf { !it.released } != null
+        if (!hasLiveDisplay) return false
+        return !s.idle || s.takeoverSessionId != null || holds > 0 || _activeTurns.value.isNotEmpty()
+    }
 
     /** v0.5: work is pending on the background screen — the owner's chat turn is running, or a watch holds it. */
     /** 2.0.0: an agent's chat turn owns the screen right now (not a watch between turns, not the user's takeover). */
@@ -810,6 +828,9 @@ object BackgroundOperation {
                 scheduleIdlePark(if (parkSoonFor == sessionId) 1_500L else PARK_AFTER_MS)
             }
             parkSoonFor = null
+        }
+        if (!isAccessibilityNeeded()) {
+            appContext?.let { com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(it, "turn_finished") }
         }
     }
 
@@ -955,6 +976,9 @@ object BackgroundOperation {
         val owner = _state.value.ownerSessionId ?: return
         if (display == null || synchronized(lock) { owner in turns }) return
         mainHandler.post { scheduleIdleRelease(); if (holds == 0) scheduleIdlePark() }
+        if (holds == 0 && !isAccessibilityNeeded()) {
+            appContext?.let { com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(it, "takeover_ended") }
+        }
     }
 
     /** End only this Live turn. A disconnected model needs no persistent Stop lock. */
@@ -1078,6 +1102,11 @@ object BackgroundOperation {
         val d = acquireInner(sessionId, create, landscape, scale)
         mainHandler.removeCallbacks(idlePark)
         if (d.parked) unpark(d)?.let { _state.update { st -> st.copy(note = it) } }
+        appContext?.let { c ->
+            if (com.kilon.agentvscreen.host.A11yOnDemand.ensureEnabled(c, "acquire")) {
+                _state.update { st -> st.copy(accessibilityConnected = true) }
+            }
+        }
         return d
     }
 
@@ -1357,8 +1386,13 @@ object BackgroundOperation {
             if (display != null && s.ownerSessionId != null && s.ownerSessionId != sid && tasks.containsKey(s.ownerSessionId))
                 throw busy(s.ownerSessionId, sid)
         }
-        releaseScreen(reason ?: if (landscape) tr(S.background_operation_rebuilt_the_screen_in_landscape) else tr(S.background_operation_rebuilt_the_screen_in_portrait))
-        return acquire(sid, create = true, landscape = landscape, scale = scale)
+        rebuilding = true
+        return try {
+            releaseScreen(reason ?: if (landscape) tr(S.background_operation_rebuilt_the_screen_in_landscape) else tr(S.background_operation_rebuilt_the_screen_in_portrait))
+            acquire(sid, create = true, landscape = landscape, scale = scale)
+        } finally {
+            rebuilding = false
+        }
     }
 
     // ── action log (diagnostics) ───────────────────────────────────────────

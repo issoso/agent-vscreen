@@ -65,6 +65,8 @@ object Readiness {
         // The deeper facts (null = not looked at: ping and the wake-up check stay cheap; status looks).
         val a11yOn: Boolean? = null,
         val a11ySeesScreen: Boolean? = null,
+        /** On-demand accessibility is enabled and no background screen session is currently active (off is expected). */
+        val a11yManagedIdle: Boolean = false,
         val powerProblems: List<String>? = null,
         val ownFocus: Boolean? = null,
         val shellOwned: Boolean? = null,
@@ -104,7 +106,7 @@ object Readiness {
         if (i.remoteMode != "off" && !i.remoteUp && !i.remoteSettling)
             add(Item("remote_down", false, tr(S.readiness_access_from_other_devices_is) +
                 (i.remoteWhy?.let { tr(S.public_guide_text, it) } ?: "")))
-        if (i.a11yOn == false)
+        if (i.a11yOn == false && !i.a11yManagedIdle)
             add(Item("no_accessibility", false, tr(S.readiness_the_accessibility_service_is_not)))
         else if (i.a11ySeesScreen == false)
             add(Item("accessibility_cannot_see_display", false, tr(S.readiness_accessibility_is_on_but_the)))
@@ -342,9 +344,11 @@ object Readiness {
     /** The full answer, with the facts that need the screen and the system (status, fix). */
     fun full(ctx: Context, d: com.kilon.agentvscreen.core.VScreenDisplay?): List<Item> {
         val a11y = VScreenAccessibilityService.getInstance() != null
+        val a11yManagedIdle = A11yOnDemand.isEnabled(ctx) && !BackgroundOperation.isAccessibilityNeeded()
         return evaluate(inputs(ctx).copy(
             a11yOn = a11y,
             a11ySeesScreen = if (a11y && d != null) BackgroundOperation.nodeRoots(d.displayId).isNotEmpty() || runCatching { com.kilon.agentvscreen.core.VScreenShell.topActivity(d.displayId) }.getOrNull() == null else null,
+            a11yManagedIdle = a11yManagedIdle,
             powerProblems = runCatching { com.kilon.agentvscreen.core.VScreenPower.check(ctx).let { if (it.ok) emptyList() else it.problems() } }.getOrNull(),
             ownFocus = d?.ownFocus, shellOwned = d?.shellOwned,
             pictureStuckTries = d?.let { com.kilon.agentvscreen.core.VScreenPerception.pictureStuck(it.displayId)?.tries },

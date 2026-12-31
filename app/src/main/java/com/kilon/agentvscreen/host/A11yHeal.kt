@@ -32,6 +32,7 @@ object A11yHeal {
 
     /** Called when the service disconnects while the app runs. */
     fun onLost(ctx: Context) {
+        if (A11yOnDemand.isEnabled(ctx) || A11yOnDemand.wasRecentlyDisabledByUs()) return
         if (healedAt > 0 && SystemClock.elapsedRealtime() - healedAt < USER_OFF_WINDOW_MS) {
             p(ctx).edit().putBoolean("a11y_user_off", true).apply()
             lastResult = tr(S.a11y_heal_accessibility_was_turned_off_right)
@@ -41,6 +42,7 @@ object A11yHeal {
 
     /** Turn the service back on if the user wants it and nothing says no. Cheap when there is nothing to do. */
     fun maybeHeal(ctx: Context, why: String) {
+        if (A11yOnDemand.isEnabled(ctx)) return
         if (VScreenAccessibilityService.getInstance() != null) return
         if (!wanted(ctx) || blocked(ctx) || userOff(ctx) || !Privileged.isReady()) return
         val now = SystemClock.elapsedRealtime()
