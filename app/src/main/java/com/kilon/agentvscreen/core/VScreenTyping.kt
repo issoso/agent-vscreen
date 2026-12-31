@@ -242,15 +242,18 @@ object VScreenTyping {
             }
             ?: return false
         Control.admitInput()
-        if (!node.isFocused) {
-            runCatching { performVerifiedFocus(node) }
-        }
         return if (isEnter) {
+            if (!node.isFocused) runCatching { performVerifiedFocus(node) }
             runCatching { svc.imeEnterNode(node) }.getOrDefault(false)
         } else {
             runCatching { node.refresh() }
             val len = if (node.isPassword) (node.text?.length ?: 0) else fieldText(node).length
-            if (len <= 0) false else runCatching { svc.selectInNode(node, len) }.getOrDefault(false)
+            if (len <= 0) {
+                false
+            } else {
+                if (!node.isFocused) runCatching { performVerifiedFocus(node) }
+                runCatching { svc.selectInNode(node, len) }.getOrDefault(false)
+            }
         }
     }
 

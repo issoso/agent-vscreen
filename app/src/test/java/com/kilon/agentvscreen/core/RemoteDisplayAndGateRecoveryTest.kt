@@ -547,15 +547,20 @@ class RemoteDisplayAndGateRecoveryTest {
         try {
             virtualNode.packageName = "com.microsoft.bing"
             virtualNode.text = "bing rewards"
+            virtualNode.isFocused = true
             display0Node.packageName = "com.microsoft.bing"
             display0Node.text = "secret"
+            display0Node.isFocused = true
             ownPkgNode.packageName = BuildConfig.APPLICATION_ID
             ownPkgNode.text = "own"
+            ownPkgNode.isFocused = true
             emptyNode.packageName = "com.microsoft.bing"
             emptyNode.text = ""
+            emptyNode.isFocused = true
             hintOnlyNode.packageName = "com.microsoft.bing"
             hintOnlyNode.text = "Search"
             hintOnlyNode.hintText = "Search"
+            hintOnlyNode.isFocused = true
 
             VScreenAccessibilityService.nodeDisplayIdOverrideForTest = { n ->
                 if (n === display0Node) 0 else 2
@@ -900,6 +905,12 @@ class RemoteDisplayAndGateRecoveryTest {
                 listOf(AccessibilityNodeInfo.ACTION_FOCUS, AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id),
                 actions,
             )
+
+            // Unfocused EMPTY box on ctrl+a must return false with ZERO performAction calls (no spurious ACTION_FOCUS).
+            unfocusedEdit.text = ""
+            actions.clear()
+            assertFalse("Unfocused empty box ctrl+a must return false", VScreenTyping.tryA11yKey(2, "ctrl+a"))
+            assertTrue("Unfocused empty box ctrl+a must NOT invoke ACTION_FOCUS", actions.isEmpty())
         } finally {
             @Suppress("DEPRECATION")
             unfocusedEdit.recycle()
