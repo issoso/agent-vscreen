@@ -47,6 +47,44 @@ internal fun shouldAttemptInChainReconnect(
     alreadyRetried: Boolean,
 ): Boolean = code == "NOT_CONNECTED" && !serviceConnected && !cancelled && !alreadyRetried
 
+/** 2.1.1: execute [action], retrying once after [reconnect] ONLY when [shouldAttemptInChainReconnect] allows and reconnect restores connection. */
+internal fun <T> runWithSingleReconnect(
+    label: String,
+    isConnected: () -> Boolean,
+    isCancelled: () -> Boolean,
+    reconnect: () -> Unit,
+    beforeRetry: () -> Unit,
+    action: () -> T,
+): T {
+    var retriedReconnect = false
+    return try {
+        action()
+    } catch (e: ActionError) {
+        if (shouldAttemptInChainReconnect(
+                code = e.code,
+                serviceConnected = isConnected(),
+                cancelled = isCancelled(),
+                alreadyRetried = retriedReconnect,
+            )
+        ) {
+            com.kilon.agentvscreen.host.AppLogger.warning(
+                "VScreenAct",
+                "step $label hit NOT_CONNECTED while service disconnected; attempting single reconnect",
+            )
+            retriedReconnect = true
+            runCatching { reconnect() }
+            if (isConnected()) {
+                beforeRetry()
+                action()
+            } else {
+                throw e
+            }
+        } else {
+            throw e
+        }
+    }
+}
+
 /** 2.1.1: structured multi-step failure progress so callers know which steps completed and how to resume. */
 internal fun buildStepProgress(
     completedSteps: Int,
@@ -59,6 +97,29 @@ internal fun buildStepProgress(
     .put("total_steps", totalSteps)
     .put("remaining_steps", org.json.JSONArray(remainingSteps))
     .apply { if (remainingSteps.isNotEmpty()) put("resume_steps", remainingSteps.joinToString("; ")) }
+
+/** 2.1.1: attach top-level `step_progress` to [baseData] for multi-step chains without mutating [baseData] or clobbering `continuation`. */
+internal fun attachStepProgressIfMulti(
+    baseData: org.json.JSONObject?,
+    topSteps: List<String>,
+    topAt: Int,
+): org.json.JSONObject? {
+    if (topSteps.size <= 1) return baseData
+    val copy = baseData?.let { org.json.JSONObject(it.toString()) } ?: org.json.JSONObject()
+    val stepIndex = (topAt - 1).coerceIn(0, topSteps.size)
+    val remaining = topSteps.drop(stepIndex)
+    val failedLabel = topAt.coerceIn(1, topSteps.size).toString()
+    copy.put(
+        "step_progress",
+        buildStepProgress(
+            completedSteps = stepIndex,
+            totalSteps = topSteps.size,
+            failedStepLabel = failedLabel,
+            remainingSteps = remaining,
+        ),
+    )
+    return copy
+}
 
 /**
  * Watches [conds] on [d]; the baseline (for change:) is the picture when it was made.
@@ -1496,33 +1557,15 @@ internal fun VScreenOffloadHandler.runSegment(
             val touchTopBefore = if (touchTest) runCatching { VScreenShell.topActivity(d.displayId) }.getOrNull() else null
             val touchPageBefore = if (touchTest) com.kilon.agentvscreen.host.VScreenAccessibilityService.pageChangedAt(d.displayId) else 0L
             beforeFirstDispatch = activeCleanTopBoundary && ruleLives.isEmpty() && afterSteps == null && step.loop == Loop.NONE
-            var stepReconnectRetried = false
             var done1 = try {
-                try {
+                runWithSingleReconnect(
+                    label = label,
+                    isConnected = { com.kilon.agentvscreen.core.VScreenRemoteDisplay.isConnected() },
+                    isCancelled = { Call.current()?.cancelled == true },
+                    reconnect = { BackgroundOperation.connect() },
+                    beforeRetry = { beforeFirstDispatch = false; retried = true },
+                ) {
                     doAction(sid, d, step, ctxAct, lastTap)
-                } catch (e: ActionError) {
-                    if (shouldAttemptInChainReconnect(
-                            code = e.code,
-                            serviceConnected = com.kilon.agentvscreen.core.VScreenRemoteDisplay.isConnected(),
-                            cancelled = Call.current()?.cancelled == true,
-                            alreadyRetried = stepReconnectRetried,
-                        )
-                    ) {
-                        com.kilon.agentvscreen.host.AppLogger.warning(
-                            "VScreenAct",
-                            "step $label hit NOT_CONNECTED while service disconnected; attempting single reconnect",
-                        )
-                        stepReconnectRetried = true
-                        runCatching { BackgroundOperation.connect() }
-                        if (com.kilon.agentvscreen.core.VScreenRemoteDisplay.isConnected()) {
-                            retried = true
-                            doAction(sid, d, step, ctxAct, lastTap)
-                        } else {
-                            throw e
-                        }
-                    } else {
-                        throw e
-                    }
                 }
             } catch (t: Throwable) { touchBefore?.recycle(); throw t }
             beforeFirstDispatch = false // retries/settling may follow an actual injection; never replay from here
@@ -1756,15 +1799,6 @@ internal fun VScreenOffloadHandler.runSegment(
         copy.put("continuation", cont)
         return copy
     }
-    fun attachStepProgressIfMulti(baseData: org.json.JSONObject?, at: String): org.json.JSONObject? {
-        if (topSteps.size <= 1) return baseData
-        val copy = baseData?.let { org.json.JSONObject(it.toString()) } ?: org.json.JSONObject()
-        val completed = outs.count { it.status == "done" }
-        val stepIndex = (topAt - 1).coerceAtLeast(0)
-        val remaining = if (stepIndex in topSteps.indices) topSteps.drop(stepIndex).map { it.raw } else emptyList()
-        copy.put("step_progress", buildStepProgress(completed, topSteps.size, at, remaining))
-        return copy
-    }
     fun fail(code: String, message: String, at: String, systemMessage: String = message, screenExcerpts: List<String> = emptyList()) {
         notes.add(code, message, screenExcerpts = screenExcerpts, systemText = systemMessage)
         outcome = if (code in INTERRUPTS) "interrupted" else "refused"
@@ -1805,7 +1839,11 @@ internal fun VScreenOffloadHandler.runSegment(
             }
         } catch (e: StepRefused) {
             val failedAt = (outs.count { it.status != "skipped" && !it.n.contains(' ') } + 1).toString()
-            errorData = attachStepProgressIfMulti(attachContinuationIfConfirm(e.code, e.data) ?: errorData, failedAt)
+            errorData = attachStepProgressIfMulti(
+                attachContinuationIfConfirm(e.code, e.data) ?: errorData,
+                topSteps.map { it.raw },
+                topAt,
+            )
             fail(
                 e.code,
                 e.message ?: e.code,
@@ -1816,7 +1854,11 @@ internal fun VScreenOffloadHandler.runSegment(
         }
     } catch (e: ActionError) {
         val failedAt = (outs.count { it.status != "skipped" } + 1).toString()
-        errorData = attachStepProgressIfMulti(attachContinuationIfConfirm(e.code, e.data) ?: errorData, failedAt)
+        errorData = attachStepProgressIfMulti(
+            attachContinuationIfConfirm(e.code, e.data) ?: errorData,
+            topSteps.map { it.raw },
+            topAt,
+        )
         fail(e.code, e.message ?: e.code, failedAt)
         connectionLost(d)?.let { notes.add("CONNECTION_LOST", it) }
     } finally {

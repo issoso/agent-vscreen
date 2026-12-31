@@ -1156,11 +1156,14 @@ class A11yOnDemandTest {
             assertEquals("A11y must never be disabled mid-session", 0, disableCalls.get())
         }
 
-        // Session ends (`done` -> onTaskFinished + virtual display released): disable runs exactly once.
-        BackgroundOperation.liveDisplayOverrideForTest = false
+        // Session ends (`done` -> onTaskFinished while virtual display is STILL live):
+        // onTaskFinished("s1") must flip idle=true and disable a11y strictly once even before display teardown!
         BackgroundOperation.onTaskFinished("s1")
+        assertTrue("onTaskFinished(s1) must flip idle=true even while display is still live", BackgroundOperation.state.value.idle)
         assertFalse(BackgroundOperation.isAccessibilityNeeded())
         assertEquals(1, enableCalls.get())
         assertEquals("A11y must disable exactly once after done", 1, disableCalls.get())
+
+        BackgroundOperation.liveDisplayOverrideForTest = false
     }
 }

@@ -6,7 +6,9 @@ import com.kilon.agentvscreen.BuildConfig
 import com.kilon.agentvscreen.I18n
 import com.kilon.agentvscreen.api.ApiConfig
 import com.kilon.agentvscreen.api.ApiServer
+import com.kilon.agentvscreen.cmd.attachStepProgressIfMulti
 import com.kilon.agentvscreen.cmd.buildStepProgress
+import com.kilon.agentvscreen.cmd.runWithSingleReconnect
 import com.kilon.agentvscreen.cmd.shouldAttemptInChainReconnect
 import com.kilon.agentvscreen.host.AppLogger
 import com.kilon.agentvscreen.host.Audit
@@ -14,9 +16,12 @@ import com.kilon.agentvscreen.host.HostService
 import com.kilon.agentvscreen.host.Privileged
 import com.kilon.agentvscreen.host.RootBackend
 import com.kilon.agentvscreen.host.VScreenAccessibilityService
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -54,8 +59,13 @@ class RemoteDisplayAndGateRecoveryTest {
         I18n.init(app)
         ApiConfig.init(app)
         Privileged.init(app)
+        BackgroundOperation.init(app)
+        BackgroundOperation.updateStateForTest { it.copy(userStopped = false, takeoverSessionId = null) }
         VScreenRemoteDisplay.resetStuckForTest()
         VScreenTyping.a11yKeyTestHook = null
+        VScreenTyping.nodeRootsProviderForTest = null
+        VScreenTyping.focusedNodeProviderForTest = null
+        VScreenAccessibilityService.setInstanceForTest(null)
         VScreenAccessibilityService.nodeDisplayIdOverrideForTest = null
         VScreenAccessibilityService.performActionOverrideForTest = null
         RootBackend.resetForTest(clearAppCtx = true)
@@ -67,6 +77,9 @@ class RemoteDisplayAndGateRecoveryTest {
     fun tearDown() {
         VScreenRemoteDisplay.resetStuckForTest()
         VScreenTyping.a11yKeyTestHook = null
+        VScreenTyping.nodeRootsProviderForTest = null
+        VScreenTyping.focusedNodeProviderForTest = null
+        VScreenAccessibilityService.setInstanceForTest(null)
         VScreenAccessibilityService.nodeDisplayIdOverrideForTest = null
         VScreenAccessibilityService.performActionOverrideForTest = null
         RootBackend.resetForTest(clearAppCtx = true)
@@ -438,6 +451,42 @@ class RemoteDisplayAndGateRecoveryTest {
                 releaseKey.countDown()
                 assertTrue(keyDone.await(3, TimeUnit.SECONDS))
             }
+
+            // 3) Saturating all 4 keyPool threads (MAX_KEY_THREADS = 4) fails a 5th keyLane call immediately
+            //    with ServiceFault (RejectedExecutionException) WITHOUT latching stuckSince or blocking normal/gate lanes.
+            val satEntered = CountDownLatch(4)
+            val satRelease = CountDownLatch(1)
+            val satDone = CountDownLatch(4)
+            val holders = List(4) { idx ->
+                Thread({
+                    runCatching {
+                        VScreenRemoteDisplay.timed("sat-key-$idx", keyLane = true) {
+                            satEntered.countDown()
+                            try {
+                                satRelease.await(5, TimeUnit.SECONDS)
+                            } finally {
+                                satDone.countDown()
+                            }
+                        }
+                    }
+                }, "test-sat-key-$idx").apply { isDaemon = true; start() }
+            }
+            try {
+                assertTrue("All 4 keyPool workers must be active", satEntered.await(3, TimeUnit.SECONDS))
+                try {
+                    VScreenRemoteDisplay.timed("overflow-key-5", keyLane = true) { "should-not-run" }
+                    fail("Expected ServiceFault on keyPool saturation")
+                } catch (_: ServiceFault) {
+                    // expected
+                }
+                assertFalse("keyPool saturation must NEVER latch stuckSince", VScreenRemoteDisplay.isStuckForTest())
+                assertEquals("normal-during-key-sat", VScreenRemoteDisplay.timed("normal-sat") { "normal-during-key-sat" })
+                assertEquals("gate-during-key-sat", VScreenRemoteDisplay.timed("gate-sat", controlMs = 1_500L, gateLane = true) { "gate-during-key-sat" })
+            } finally {
+                satRelease.countDown()
+                assertTrue(satDone.await(3, TimeUnit.SECONDS))
+                holders.forEach { it.join(2_000) }
+            }
         }
     }
 
@@ -457,51 +506,94 @@ class RemoteDisplayAndGateRecoveryTest {
             assertFalse("Disconnected a11y must fall back for $k", VScreenTyping.tryA11yKey(2, k))
         }
 
-        // 3) Test hook seam intercepts cleanly and resets in tearDown.
-        val seen = mutableListOf<Triple<Int, String, Pair<Int, Int>?>>()
-        VScreenTyping.a11yKeyTestHook = { dId, key, at ->
-            seen += Triple(dId, key, at)
-            key == "enter"
-        }
-        assertTrue(VScreenTyping.tryA11yKey(3, "enter", 10 to 20))
-        assertFalse(VScreenTyping.tryA11yKey(3, "back", null))
-        assertEquals(listOf(Triple(3, "enter", 10 to 20), Triple(3, "back", null)), seen)
-        VScreenTyping.a11yKeyTestHook = null
-
-        // 4) Robolectric VScreenAccessibilityService.imeEnterNode: virtual display allow vs display-0 & own-package block.
+        // 3) Live Robolectric VScreenAccessibilityService + focused editable node (NO a11yKeyTestHook bypass):
         val svc = Robolectric.buildService(VScreenAccessibilityService::class.java).get()
+        VScreenAccessibilityService.setInstanceForTest(svc)
+
+        var acceptAction = true
         val performed = AtomicInteger(0)
         var lastActionId = -1
-        VScreenAccessibilityService.performActionOverrideForTest = { _, actionId, _ ->
+        var lastSelStart = -1
+        var lastSelEnd = -1
+        VScreenAccessibilityService.performActionOverrideForTest = { _, actionId, args ->
             performed.incrementAndGet()
             lastActionId = actionId
-            true
+            if (args != null) {
+                lastSelStart = args.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, -1)
+                lastSelEnd = args.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, -1)
+            }
+            acceptAction
         }
 
         val virtualNode = AccessibilityNodeInfo.obtain()
         val display0Node = AccessibilityNodeInfo.obtain()
         val ownPkgNode = AccessibilityNodeInfo.obtain()
+        val emptyNode = AccessibilityNodeInfo.obtain()
+        val hintOnlyNode = AccessibilityNodeInfo.obtain()
         try {
             virtualNode.packageName = "com.microsoft.bing"
+            virtualNode.text = "bing rewards"
             display0Node.packageName = "com.microsoft.bing"
+            display0Node.text = "secret"
             ownPkgNode.packageName = BuildConfig.APPLICATION_ID
+            ownPkgNode.text = "own"
+            emptyNode.packageName = "com.microsoft.bing"
+            emptyNode.text = ""
+            hintOnlyNode.packageName = "com.microsoft.bing"
+            hintOnlyNode.text = "Search"
+            hintOnlyNode.hintText = "Search"
 
             VScreenAccessibilityService.nodeDisplayIdOverrideForTest = { n ->
-                when {
-                    n === display0Node -> 0
-                    else -> 2
-                }
+                if (n === display0Node) 0 else 2
             }
+            VScreenTyping.nodeRootsProviderForTest = { listOf(virtualNode) }
+            var currentFocused: AccessibilityNodeInfo? = virtualNode
+            VScreenTyping.focusedNodeProviderForTest = { _, _ -> currentFocused }
 
-            assertTrue("Virtual display external node must allow ACTION_IME_ENTER", svc.imeEnterNode(virtualNode))
-            assertEquals(1, performed.get())
-            assertEquals(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id, lastActionId)
+            // (a) enter / return / numpad_enter execute ACTION_IME_ENTER through tryA11yKey.
+            for (k in listOf("enter", "RETURN", " numpad_enter ")) {
+                val before = performed.get()
+                assertTrue("Expected tryA11yKey($k) to succeed via ACTION_IME_ENTER", VScreenTyping.tryA11yKey(2, k))
+                assertEquals(before + 1, performed.get())
+                assertEquals(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id, lastActionId)
+            }
+            // Rejected ACTION_IME_ENTER falls back to false.
+            acceptAction = false
+            assertFalse("Rejected ACTION_IME_ENTER must return false", VScreenTyping.tryA11yKey(2, "enter"))
+            acceptAction = true
 
-            assertFalse("Display 0 node must be blocked", svc.imeEnterNode(display0Node))
-            assertEquals("Blocked display 0 node must not execute action", 1, performed.get())
+            // (b) ctrl+a / control+a with non-empty text calls ACTION_SET_SELECTION(0, len).
+            val beforeSel = performed.get()
+            assertTrue(VScreenTyping.tryA11yKey(2, "ctrl+a"))
+            assertEquals(beforeSel + 1, performed.get())
+            assertEquals(AccessibilityNodeInfo.ACTION_SET_SELECTION, lastActionId)
+            assertEquals(0, lastSelStart)
+            assertEquals("bing rewards".length, lastSelEnd)
 
-            assertFalse("Own package node on virtual display must be blocked", svc.imeEnterNode(ownPkgNode))
-            assertEquals("Blocked own-package node must not execute action", 1, performed.get())
+            assertTrue(VScreenTyping.tryA11yKey(2, "control+a"))
+            acceptAction = false
+            assertFalse("Rejected ACTION_SET_SELECTION must return false", VScreenTyping.tryA11yKey(2, "ctrl+a"))
+            acceptAction = true
+
+            // (c) ctrl+a on empty / null / hint-only box MUST return false (never fabricated true via verifyNodeForAction!).
+            val countBeforeEmpty = performed.get()
+            currentFocused = emptyNode
+            assertFalse("Empty text box must return false so KeyEvent fallback runs", VScreenTyping.tryA11yKey(2, "ctrl+a"))
+            emptyNode.text = null
+            assertFalse("Null text box must return false so KeyEvent fallback runs", VScreenTyping.tryA11yKey(2, "ctrl+a"))
+            currentFocused = hintOnlyNode
+            assertFalse("Hint-only text box must return false so KeyEvent fallback runs", VScreenTyping.tryA11yKey(2, "ctrl+a"))
+            assertEquals("Empty/null/hint-only ctrl+a must not invoke performAction", countBeforeEmpty, performed.get())
+
+            // (d) Display 0 & own-package nodes are blocked on BOTH tryA11yKey and direct imeEnterNode.
+            val countBeforeBlocked = performed.get()
+            currentFocused = display0Node
+            assertFalse("Display 0 node must be blocked", VScreenTyping.tryA11yKey(2, "enter"))
+            assertFalse("Display 0 node must be blocked on direct imeEnterNode", svc.imeEnterNode(display0Node))
+            currentFocused = ownPkgNode
+            assertFalse("Own package node must be blocked", VScreenTyping.tryA11yKey(2, "enter"))
+            assertFalse("Own package node must be blocked on direct imeEnterNode", svc.imeEnterNode(ownPkgNode))
+            assertEquals("Blocked nodes must never execute action", countBeforeBlocked, performed.get())
             assertTrue(Audit.tail(10).any { it.optString("what") == "a11y_action_blocked" })
         } finally {
             @Suppress("DEPRECATION")
@@ -510,33 +602,139 @@ class RemoteDisplayAndGateRecoveryTest {
             display0Node.recycle()
             @Suppress("DEPRECATION")
             ownPkgNode.recycle()
+            @Suppress("DEPRECATION")
+            emptyNode.recycle()
+            @Suppress("DEPRECATION")
+            hintOnlyNode.recycle()
         }
     }
 
-    // ── 7. VScreenAct in-chain reconnect guard & structured step_progress ──
+    // ── 7. VScreenAct in-chain reconnect guard, runWithSingleReconnect & top-level step_progress ──
 
     @Test
-    fun inChainReconnectGuardAndStepProgressPayload() {
+    fun inChainReconnectGuardRunWithSingleReconnectAndStepProgressPayload() {
         assertTrue(shouldAttemptInChainReconnect("NOT_CONNECTED", serviceConnected = false, cancelled = false, alreadyRetried = false))
         assertFalse("Never retry timeout when service is still connected", shouldAttemptInChainReconnect("NOT_CONNECTED", serviceConnected = true, cancelled = false, alreadyRetried = false))
         assertFalse(shouldAttemptInChainReconnect("TIMEOUT", serviceConnected = false, cancelled = false, alreadyRetried = false))
         assertFalse(shouldAttemptInChainReconnect("NOT_CONNECTED", serviceConnected = false, cancelled = true, alreadyRetried = false))
         assertFalse(shouldAttemptInChainReconnect("NOT_CONNECTED", serviceConnected = false, cancelled = false, alreadyRetried = true))
 
-        val prog = buildStepProgress(
-            completedSteps = 2,
-            totalSteps = 4,
-            failedStepLabel = "3",
-            remainingSteps = listOf("key enter", "wait 2"),
-        )
-        assertEquals(2, prog.getInt("completed_steps"))
-        assertEquals("3", prog.getString("failed_step"))
-        assertEquals(4, prog.getInt("total_steps"))
-        val rem = prog.getJSONArray("remaining_steps")
-        assertEquals(2, rem.length())
-        assertEquals("key enter", rem.getString(0))
-        assertEquals("wait 2", rem.getString(1))
-        assertEquals("key enter; wait 2", prog.getString("resume_steps"))
+        // runWithSingleReconnect (a): NOT_CONNECTED + disconnected -> reconnects ONCE, calls beforeRetry ONCE, succeeds on 2nd try.
+        run {
+            var connected = false
+            var reconnects = 0
+            var beforeRetries = 0
+            var attempts = 0
+            val out = runWithSingleReconnect(
+                label = "2",
+                isConnected = { connected },
+                isCancelled = { false },
+                reconnect = { reconnects++; connected = true },
+                beforeRetry = { beforeRetries++ },
+            ) {
+                attempts++
+                if (attempts == 1) throw BackgroundOperation.ActionError("NOT_CONNECTED", "dropped")
+                "ok-after-reconnect"
+            }
+            assertEquals("ok-after-reconnect", out)
+            assertEquals(1, reconnects)
+            assertEquals(1, beforeRetries)
+            assertEquals(2, attempts)
+        }
+
+        // runWithSingleReconnect (b): NOT_CONNECTED + disconnected + reconnect still disconnected -> throws original, 1 action call.
+        run {
+            var reconnects = 0
+            var beforeRetries = 0
+            var attempts = 0
+            val err = runCatching {
+                runWithSingleReconnect(
+                    label = "2",
+                    isConnected = { false },
+                    isCancelled = { false },
+                    reconnect = { reconnects++ },
+                    beforeRetry = { beforeRetries++ },
+                ) {
+                    attempts++
+                    throw BackgroundOperation.ActionError("NOT_CONNECTED", "still down")
+                }
+            }.exceptionOrNull() as? BackgroundOperation.ActionError
+            assertNotNull(err)
+            assertEquals("NOT_CONNECTED", err!!.code)
+            assertEquals(1, reconnects)
+            assertEquals(0, beforeRetries)
+            assertEquals(1, attempts)
+        }
+
+        // runWithSingleReconnect (c): NOT_CONNECTED + isConnected()==true (timeout) -> NEVER reconnects, NEVER retries!
+        run {
+            var reconnects = 0
+            var attempts = 0
+            val err = runCatching {
+                runWithSingleReconnect(
+                    label = "2",
+                    isConnected = { true },
+                    isCancelled = { false },
+                    reconnect = { reconnects++ },
+                    beforeRetry = { fail("beforeRetry must not run on connected timeout") },
+                ) {
+                    attempts++
+                    throw BackgroundOperation.ActionError("NOT_CONNECTED", "inject timed out")
+                }
+            }.exceptionOrNull() as? BackgroundOperation.ActionError
+            assertNotNull(err)
+            assertEquals(0, reconnects)
+            assertEquals(1, attempts)
+        }
+
+        // runWithSingleReconnect (d): cancelled == true -> NEVER reconnects, NEVER retries!
+        run {
+            var reconnects = 0
+            var attempts = 0
+            val err = runCatching {
+                runWithSingleReconnect(
+                    label = "2",
+                    isConnected = { false },
+                    isCancelled = { true },
+                    reconnect = { reconnects++ },
+                    beforeRetry = { fail("beforeRetry must not run when cancelled") },
+                ) {
+                    attempts++
+                    throw BackgroundOperation.ActionError("NOT_CONNECTED", "cancelled")
+                }
+            }.exceptionOrNull() as? BackgroundOperation.ActionError
+            assertNotNull(err)
+            assertEquals(0, reconnects)
+            assertEquals(1, attempts)
+        }
+
+        // attachStepProgressIfMulti: single-step returns baseData unchanged (omits step_progress).
+        assertNull(attachStepProgressIfMulti(null, listOf("key enter"), topAt = 1))
+        val singleBase = JSONObject().put("continuation", JSONObject().put("kind", "act"))
+        val singleOut = attachStepProgressIfMulti(singleBase, listOf("key enter"), topAt = 1)!!
+        assertFalse("Single-step must omit step_progress", singleOut.has("step_progress"))
+
+        // Multi-step failing at topAt=1 (even if beforeSteps/repeat already ran): completed=0, failed="1", remaining=2, preserves continuation!
+        val multiBase = JSONObject().put("continuation", JSONObject().put("kind", "act").put("safe_resume", true))
+        val at1Out = attachStepProgressIfMulti(multiBase, listOf("type hello", "key enter"), topAt = 1)!!
+        assertFalse("attachStepProgressIfMulti must not mutate caller baseData", multiBase.has("step_progress"))
+        assertEquals("act", at1Out.getJSONObject("continuation").getString("kind"))
+        val p1 = at1Out.getJSONObject("step_progress")
+        assertEquals(0, p1.getInt("completed_steps"))
+        assertEquals("1", p1.getString("failed_step"))
+        assertEquals(2, p1.getInt("total_steps"))
+        assertEquals(2, p1.getJSONArray("remaining_steps").length())
+        assertEquals(p1.getInt("total_steps"), p1.getInt("completed_steps") + p1.getJSONArray("remaining_steps").length())
+        assertEquals("type hello; key enter", p1.getString("resume_steps"))
+
+        // Multi-step failing at topAt=2: completed=1, failed="2", remaining=1.
+        val at2Out = attachStepProgressIfMulti(null, listOf("type hello", "key enter"), topAt = 2)!!
+        val p2 = at2Out.getJSONObject("step_progress")
+        assertEquals(1, p2.getInt("completed_steps"))
+        assertEquals("2", p2.getString("failed_step"))
+        assertEquals(2, p2.getInt("total_steps"))
+        assertEquals(1, p2.getJSONArray("remaining_steps").length())
+        assertEquals("key enter", p2.getString("resume_steps"))
 
         val emptyProg = buildStepProgress(2, 2, "2", emptyList())
         assertEquals(0, emptyProg.getJSONArray("remaining_steps").length())

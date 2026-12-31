@@ -29,6 +29,10 @@ class VScreenAccessibilityService : AccessibilityService() {
 
         @Volatile private var instance: VScreenAccessibilityService? = null
         fun getInstance(): VScreenAccessibilityService? = instance
+        internal fun setInstanceForTest(svc: VScreenAccessibilityService?) {
+            instance = svc
+            connection.value = svc != null
+        }
 
         /**
          * 1.3: when the windows (a new page) or their content last changed, per display (elapsedRealtime; key -1 =
@@ -183,7 +187,8 @@ class VScreenAccessibilityService : AccessibilityService() {
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
             putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, length)
         }
-        return node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
+        return performActionOverrideForTest?.invoke(node, AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
+            ?: node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
     }
 
     /**

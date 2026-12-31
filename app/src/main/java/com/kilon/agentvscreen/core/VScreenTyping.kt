@@ -158,6 +158,8 @@ object VScreenTyping {
     }
 
     @Volatile internal var a11yKeyTestHook: ((Int, String, Pair<Int, Int>?) -> Boolean)? = null
+    @Volatile internal var nodeRootsProviderForTest: ((Int) -> List<AccessibilityNodeInfo>)? = null
+    @Volatile internal var focusedNodeProviderForTest: ((Int, Pair<Int, Int>?) -> AccessibilityNodeInfo?)? = null
 
     /**
      * 2.1.1: fast-path `enter` / `ctrl+a` through the focused editable node's Accessibility actions
@@ -171,17 +173,18 @@ object VScreenTyping {
         val isSelectAll = k == "ctrl+a" || k == "control+a"
         if (!isEnter && !isSelectAll) return false
         val svc = VScreenAccessibilityService.getInstance() ?: return false
-        if (BackgroundOperation.nodeRoots(displayId).isEmpty()) return false
-        val node = runCatching { focusedEditable(displayId, tappedAt) }.getOrNull() ?: return false
+        val roots = nodeRootsProviderForTest?.invoke(displayId) ?: BackgroundOperation.nodeRoots(displayId)
+        if (roots.isEmpty()) return false
+        val node = runCatching {
+            focusedNodeProviderForTest?.invoke(displayId, tappedAt) ?: focusedEditable(displayId, tappedAt)
+        }.getOrNull() ?: return false
         Control.admitInput()
         return if (isEnter) {
             runCatching { svc.imeEnterNode(node) }.getOrDefault(false)
         } else {
+            runCatching { node.refresh() }
             val len = if (node.isPassword) (node.text?.length ?: 0) else fieldText(node).length
-            runCatching {
-                if (len > 0) svc.selectInNode(node, len)
-                else svc.selectInNode(node, 0) || VScreenAccessibilityService.verifyNodeForAction(node, "ACTION_SET_SELECTION")
-            }.getOrDefault(false)
+            if (len <= 0) false else runCatching { svc.selectInNode(node, len) }.getOrDefault(false)
         }
     }
 
