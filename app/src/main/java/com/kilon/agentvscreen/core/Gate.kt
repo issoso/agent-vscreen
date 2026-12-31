@@ -966,9 +966,11 @@ internal class Gate(
             fun sendFallbackBroadcast() {
                 val appPkg = pkg
                 if (fallbackSent || appPkg.isBlank()) return
+                val remaining = WAKE_WAIT_MS - (clock.nowMs() - t0)
+                if (remaining <= 0L) return
                 fallbackSent = true
                 val fb = listOf("am", "broadcast", "-a", "com.kilon.agentvscreen.WAKE", "-n", "$appPkg/com.kilon.agentvscreen.host.WakeReceiver")
-                val rc = runCatching { shell.run(fb, SHELL_TIMEOUT_MS) }.getOrElse {
+                val rc = runCatching { shell.run(fb, minOf(SHELL_TIMEOUT_MS, remaining)) }.getOrElse {
                     logWarn("wake fallback broadcast exception: ${it.message}")
                     -1
                 }
@@ -986,12 +988,14 @@ internal class Gate(
                 woke = beatArrived()
             }
             while (!woke && !stopped) {
-                val elapsed = clock.nowMs() - t0
+                var elapsed = clock.nowMs() - t0
                 if (elapsed >= WAKE_WAIT_MS) break
                 if (!fallbackSent && elapsed >= FALLBACK_WAKE_AFTER_MS) {
                     sendFallbackBroadcast()
                     woke = beatArrived()
                     if (woke) break
+                    elapsed = clock.nowMs() - t0
+                    if (elapsed >= WAKE_WAIT_MS) break
                 }
                 val step = minOf(WAKE_POLL_MS, WAKE_WAIT_MS - elapsed)
                 try {
@@ -1183,8 +1187,8 @@ internal class Gate(
         const val TAILNET_WATCH_MS = 10_000L
         const val COPY_BUF_SIZE = 16_384
         const val WAKE_POLL_MS = 100L
-        const val FALLBACK_WAKE_AFTER_MS = 2_000L
-        const val WAKE_WAIT_MS = 5_000L
+        const val FALLBACK_WAKE_AFTER_MS = 1_200L
+        const val WAKE_WAIT_MS = 3_000L
         const val NOT_READY_HEAD_MAX = 16_384
         const val NOT_READY_READ_TIMEOUT_MS = 1_000
         const val MAX_CONSECUTIVE_WAKE_FAILS = 3
