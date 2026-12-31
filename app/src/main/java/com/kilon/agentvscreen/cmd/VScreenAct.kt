@@ -39,6 +39,13 @@ import kotlin.math.roundToInt
 // pause, so a realtime game becomes turn-based. It returns the four blocks (VScreenReport). With --keep the stop
 // conditions go on being watched after the turn (VScreenRules) and post an event to the caller or notify the user.
 
+/** 2.1.1: prefer verified A11y tap when touch reach is blocked or when the phone is locked while screen-on. */
+internal fun shouldPreferA11yTap(
+    reach: InputReach.Reach,
+    screenOff: Boolean,
+    keyguardLocked: Boolean,
+): Boolean = reach == InputReach.Reach.BLOCKED || (!screenOff && keyguardLocked)
+
 /** 2.1.1: retry a step at most once inside an act chain ONLY when the service Binder actually dropped (`!serviceConnected`). */
 internal fun shouldAttemptInChainReconnect(
     code: String,
@@ -2651,10 +2658,8 @@ private fun VScreenOffloadHandler.tryA11yFallback(
         StepKind.TAP, StepKind.PRESS -> {
             val stepTarget = step.target ?: return null
             val t = try { target(sid, d, stepTarget, ctx) } catch (_: StepRefused) { return null }
-            val box = t.box ?: return null
-            if (!t.isElement) return null
             val snap = com.kilon.agentvscreen.core.A11yTree.snapshot(d.displayId)
-            val a11yNode = snap.findNodeFor(box, t.label, d::toFrame) ?: return null
+            val a11yNode = (if (t.box != null) snap.findNodeFor(t.box, t.label, d::toFrame) else snap.findNodeAt(t.x, t.y, d::toFrame)) ?: return null
             val long = step.kind == StepKind.PRESS && isLongPress(step.ms)
             val hasAction = if (long) a11yNode.longClickableAncestor() != null else a11yNode.clickableAncestor() != null
             if (!hasAction) return null
@@ -2899,22 +2904,38 @@ private fun VScreenOffloadHandler.doAction(
                 val t = target(sid, dd, step.target!!, ctx)
                 payGuard(sid, dd, t.atPoint, t.x, t.y, fromRule = fromRule, contextEls = t.contextEls, acted = ctx.acted)
                 ctx.focusBefore = com.kilon.agentvscreen.core.VScreenTyping.focusedFieldKey(dd.displayId)
-                val kind = if (t.isElement) InputRoute.Kind.ELEMENT_TAP else InputRoute.Kind.POINT_OR_GESTURE
-                val snap = if (reach == InputReach.Reach.BLOCKED && kind == InputRoute.Kind.ELEMENT_TAP) com.kilon.agentvscreen.core.A11yTree.snapshot(dd.displayId) else null
-                val a11yNode = if (snap != null && t.box != null) snap.findNodeFor(t.box, t.label, dd::toFrame) else null
-                val route = InputRoute.choose(reach, kind, hasNode = a11yNode?.clickableAncestor() != null, wakeEnabled = wakeEnabled)
-                if (route == InputRoute.Route.A11Y && snap != null && a11yNode != null && snap.performClick(a11yNode)) {
+                val keyguardLocked = !VScreenAwake.screenOff && VScreenAwake.phoneLocked()
+                val preferA11y = shouldPreferA11yTap(reach, VScreenAwake.screenOff, keyguardLocked)
+                val snap = if (preferA11y) com.kilon.agentvscreen.core.A11yTree.snapshot(dd.displayId) else null
+                val a11yNode = if (snap != null) {
+                    if (t.box != null) snap.findNodeFor(t.box, t.label, dd::toFrame)
+                    else snap.findNodeAt(t.x, t.y, dd::toFrame)
+                } else null
+                val hasA11yClick = a11yNode?.clickableAncestor() != null
+                if (keyguardLocked && reach != InputReach.Reach.BLOCKED && snap != null && a11yNode != null && hasA11yClick && snap.performClick(a11yNode)) {
                     actionVia = "a11y"
                     pts += intArrayOf(t.x, t.y); ctx.point = t.x to t.y
                     tr(S.vscreen_act_tapped, t.x, t.y) + there(t) + viaTag(actionVia)
                 } else {
-                    val touchRoute = if (route == InputRoute.Route.A11Y) {
-                        InputRoute.choose(reach, InputRoute.Kind.POINT_OR_GESTURE, hasNode = false, wakeEnabled = wakeEnabled)
-                    } else route
-                    actionVia = executeWakeOrRefuse(dd, touchRoute)
-                    val (x, y) = hu?.near(t.x, t.y, t.box, dd.width, dd.height) ?: (t.x to t.y)
-                    okOr(if (hu != null) VScreenShell.tap(dd.displayId, x, y, hu.holdMs()) else VScreenShell.tap(dd.displayId, x, y)); pts += intArrayOf(x, y); ctx.point = x to y
-                    tr(S.vscreen_act_tapped, x, y) + there(t) + (if (hu != null) Human.said(pause ?: 0, t.x to t.y, x to y) else "") + viaTag(actionVia)
+                    val kind = if (t.isElement || (reach == InputReach.Reach.BLOCKED && hasA11yClick)) {
+                        InputRoute.Kind.ELEMENT_TAP
+                    } else {
+                        InputRoute.Kind.POINT_OR_GESTURE
+                    }
+                    val route = InputRoute.choose(reach, kind, hasNode = hasA11yClick, wakeEnabled = wakeEnabled)
+                    if (route == InputRoute.Route.A11Y && snap != null && a11yNode != null && snap.performClick(a11yNode)) {
+                        actionVia = "a11y"
+                        pts += intArrayOf(t.x, t.y); ctx.point = t.x to t.y
+                        tr(S.vscreen_act_tapped, t.x, t.y) + there(t) + viaTag(actionVia)
+                    } else {
+                        val touchRoute = if (route == InputRoute.Route.A11Y) {
+                            InputRoute.choose(reach, InputRoute.Kind.POINT_OR_GESTURE, hasNode = false, wakeEnabled = wakeEnabled)
+                        } else route
+                        actionVia = executeWakeOrRefuse(dd, touchRoute)
+                        val (x, y) = hu?.near(t.x, t.y, t.box, dd.width, dd.height) ?: (t.x to t.y)
+                        okOr(if (hu != null) VScreenShell.tap(dd.displayId, x, y, hu.holdMs()) else VScreenShell.tap(dd.displayId, x, y)); pts += intArrayOf(x, y); ctx.point = x to y
+                        tr(S.vscreen_act_tapped, x, y) + there(t) + (if (hu != null) Human.said(pause ?: 0, t.x to t.y, x to y) else "") + viaTag(actionVia)
+                    }
                 }
             }
             StepKind.PRESS -> {

@@ -1,5 +1,6 @@
 package com.kilon.agentvscreen.core
 
+import android.graphics.Rect
 import android.os.Binder
 import android.view.accessibility.AccessibilityNodeInfo
 import com.kilon.agentvscreen.BuildConfig
@@ -10,6 +11,7 @@ import com.kilon.agentvscreen.cmd.attachStepProgressIfMulti
 import com.kilon.agentvscreen.cmd.buildStepProgress
 import com.kilon.agentvscreen.cmd.runWithSingleReconnect
 import com.kilon.agentvscreen.cmd.shouldAttemptInChainReconnect
+import com.kilon.agentvscreen.cmd.shouldPreferA11yTap
 import com.kilon.agentvscreen.host.AppLogger
 import com.kilon.agentvscreen.host.Audit
 import com.kilon.agentvscreen.host.HostService
@@ -62,9 +64,15 @@ class RemoteDisplayAndGateRecoveryTest {
         BackgroundOperation.init(app)
         BackgroundOperation.updateStateForTest { it.copy(userStopped = false, takeoverSessionId = null) }
         VScreenRemoteDisplay.resetStuckForTest()
+        VScreenRemoteDisplay.stalledKeyAbortHookForTest = null
         VScreenTyping.a11yKeyTestHook = null
         VScreenTyping.nodeRootsProviderForTest = null
         VScreenTyping.focusedNodeProviderForTest = null
+        VScreenTyping.snapshotProviderForTest = null
+        VScreenTyping.a11yRetrySleepMs = 150L
+        VScreenTyping.a11yClickSettleMs = 250L
+        VScreenTyping.a11yFocusSettleMs = 80L
+        VScreenAwake.keyguardLockedFn = null
         VScreenAccessibilityService.setInstanceForTest(null)
         VScreenAccessibilityService.nodeDisplayIdOverrideForTest = null
         VScreenAccessibilityService.performActionOverrideForTest = null
@@ -76,9 +84,15 @@ class RemoteDisplayAndGateRecoveryTest {
     @After
     fun tearDown() {
         VScreenRemoteDisplay.resetStuckForTest()
+        VScreenRemoteDisplay.stalledKeyAbortHookForTest = null
         VScreenTyping.a11yKeyTestHook = null
         VScreenTyping.nodeRootsProviderForTest = null
         VScreenTyping.focusedNodeProviderForTest = null
+        VScreenTyping.snapshotProviderForTest = null
+        VScreenTyping.a11yRetrySleepMs = 150L
+        VScreenTyping.a11yClickSettleMs = 250L
+        VScreenTyping.a11yFocusSettleMs = 80L
+        VScreenAwake.keyguardLockedFn = null
         VScreenAccessibilityService.setInstanceForTest(null)
         VScreenAccessibilityService.nodeDisplayIdOverrideForTest = null
         VScreenAccessibilityService.performActionOverrideForTest = null
@@ -739,5 +753,245 @@ class RemoteDisplayAndGateRecoveryTest {
         val emptyProg = buildStepProgress(2, 2, "2", emptyList())
         assertEquals(0, emptyProg.getJSONArray("remaining_steps").length())
         assertFalse("Empty remainingSteps must omit resume_steps", emptyProg.has("resume_steps"))
+    }
+
+    // ── 8. Coordinate A11y tap (findNodeAt), shouldPreferA11yTap, shouldPreferPasteOverTypeKeys ──
+
+    @Test
+    fun a11yTreeFindNodeAtPrefersSmallestDirectNodeAndSkipsHugeBackdrop() {
+        fun makeInfo(
+            box: Rect,
+            clickable: Boolean = false,
+            editable: Boolean = false,
+            visible: Boolean = true,
+            focused: Boolean = false,
+            pkg: String = "com.microsoft.bing",
+            text: String? = null,
+        ): AccessibilityNodeInfo = AccessibilityNodeInfo.obtain().apply {
+            setBoundsInScreen(box)
+            isClickable = clickable
+            isEditable = editable
+            isVisibleToUser = visible
+            isFocused = focused
+            packageName = pkg
+            if (text != null) this.text = text
+        }
+
+        val rootInfo = makeInfo(Rect(0, 0, 1080, 2400))
+        val backdropInfo = makeInfo(Rect(0, 0, 1080, 2300), clickable = true) // >70% full-screen non-editable backdrop
+        val searchBarInfo = makeInfo(Rect(40, 20, 900, 120), clickable = true)
+        val searchInputInfo = makeInfo(Rect(100, 30, 700, 110), clickable = true, editable = true)
+        val searchIconLabelInfo = makeInfo(Rect(720, 40, 860, 100), clickable = false)
+
+        try {
+            val inputNode = A11yTree.Node(searchInputInfo, 3, emptyList())
+            val labelNode = A11yTree.Node(searchIconLabelInfo, 3, emptyList())
+            val barNode = A11yTree.Node(searchBarInfo, 2, listOf(inputNode, labelNode)).also {
+                inputNode.parent = it
+                labelNode.parent = it
+            }
+            val backdropNode = A11yTree.Node(backdropInfo, 1, listOf(barNode)).also {
+                barNode.parent = it
+            }
+            val rootNode = A11yTree.Node(rootInfo, 0, listOf(backdropNode)).also {
+                backdropNode.parent = it
+            }
+            val snap = A11yTree.Snapshot(listOf(rootNode))
+
+            // Tightest direct clickable/editable node at (479, 66) wins over searchBar & backdrop.
+            assertEquals(inputNode, snap.findNodeAt(479, 66) { it })
+
+            // Non-clickable label inside searchBar resolves via clickableAncestor to searchBar (not >70% backdrop).
+            val hitLabel = snap.findNodeAt(750, 66) { it }
+            assertEquals(labelNode, hitLabel)
+            assertEquals(barNode, hitLabel?.clickableAncestor())
+
+            // Point covered ONLY by the >70% non-editable backdrop returns null.
+            assertNull("Huge >70% non-editable backdrop must be skipped", snap.findNodeAt(500, 1500) { it })
+
+            // Point outside all clickable nodes returns null.
+            assertNull(snap.findNodeAt(500, 2350) { it })
+        } finally {
+            @Suppress("DEPRECATION")
+            listOf(rootInfo, backdropInfo, searchBarInfo, searchInputInfo, searchIconLabelInfo).forEach { it.recycle() }
+        }
+    }
+
+    @Test
+    fun shouldPreferA11yTapAndShouldPreferPasteOverTypeKeysCoverAllBranches() {
+        // shouldPreferA11yTap
+        assertTrue(shouldPreferA11yTap(InputReach.Reach.BLOCKED, screenOff = true, keyguardLocked = true))
+        assertTrue(shouldPreferA11yTap(InputReach.Reach.BLOCKED, screenOff = false, keyguardLocked = false))
+        assertTrue(shouldPreferA11yTap(InputReach.Reach.OK, screenOff = false, keyguardLocked = true))
+        assertTrue(shouldPreferA11yTap(InputReach.Reach.UNKNOWN, screenOff = false, keyguardLocked = true))
+        assertFalse(shouldPreferA11yTap(InputReach.Reach.OK, screenOff = false, keyguardLocked = false))
+        assertFalse(shouldPreferA11yTap(InputReach.Reach.UNKNOWN, screenOff = false, keyguardLocked = false))
+        assertFalse(shouldPreferA11yTap(InputReach.Reach.OK, screenOff = true, keyguardLocked = true))
+
+        // shouldPreferPasteOverTypeKeys
+        assertTrue(VScreenTyping.shouldPreferPasteOverTypeKeys(5, VScreenTyping.Via.AUTO, serviceConnected = true, screenOff = true, keyguardLocked = false))
+        assertTrue(VScreenTyping.shouldPreferPasteOverTypeKeys(12, VScreenTyping.Via.AUTO, serviceConnected = true, screenOff = false, keyguardLocked = true))
+        assertFalse("Short <=4 char ASCII keeps direct key path", VScreenTyping.shouldPreferPasteOverTypeKeys(4, VScreenTyping.Via.AUTO, serviceConnected = true, screenOff = true, keyguardLocked = true))
+        assertFalse("Explicit Via.KEYS must not switch to paste", VScreenTyping.shouldPreferPasteOverTypeKeys(12, VScreenTyping.Via.KEYS, serviceConnected = true, screenOff = true, keyguardLocked = true))
+        assertFalse("Disconnected service cannot use shell clipboard paste", VScreenTyping.shouldPreferPasteOverTypeKeys(12, VScreenTyping.Via.AUTO, serviceConnected = false, screenOff = true, keyguardLocked = true))
+        assertFalse("Unlocked screen-on keeps normal key path", VScreenTyping.shouldPreferPasteOverTypeKeys(12, VScreenTyping.Via.AUTO, serviceConnected = true, screenOff = false, keyguardLocked = false))
+    }
+
+    // ── 9. Focus recovery in tryA11yKey & ensureEditableNode (ACTION_FOCUS, tappedAt click, sole editable) ──
+
+    @Test
+    fun tryA11yKeyAndEnsureEditableNodeRecoverFocusViaActionFocusClickAndSoleEditable() {
+        Audit.init(app)
+        VScreenTyping.a11yRetrySleepMs = 0L
+        VScreenTyping.a11yClickSettleMs = 0L
+        VScreenTyping.a11yFocusSettleMs = 0L
+
+        val svc = Robolectric.buildService(VScreenAccessibilityService::class.java).get()
+        VScreenAccessibilityService.setInstanceForTest(svc)
+
+        val actions = Collections.synchronizedList(ArrayList<Int>())
+        VScreenAccessibilityService.nodeDisplayIdOverrideForTest = { 2 }
+        VScreenAccessibilityService.performActionOverrideForTest = { _, actionId, _ ->
+            actions += actionId
+            true
+        }
+
+        // Case 1: Unfocused editable in tryA11yKey receives ACTION_FOCUS before ACTION_SET_SELECTION / ACTION_IME_ENTER.
+        val unfocusedEdit = AccessibilityNodeInfo.obtain().apply {
+            packageName = "com.microsoft.bing"
+            isEditable = true
+            isVisibleToUser = true
+            isFocused = false
+            text = "weather taipei"
+            setBoundsInScreen(Rect(100, 30, 700, 110))
+        }
+        try {
+            VScreenTyping.nodeRootsProviderForTest = { listOf(unfocusedEdit) }
+            VScreenTyping.focusedNodeProviderForTest = { _, _ -> unfocusedEdit }
+
+            actions.clear()
+            assertTrue(VScreenTyping.tryA11yKey(2, "ctrl+a"))
+            assertEquals(
+                listOf(AccessibilityNodeInfo.ACTION_FOCUS, AccessibilityNodeInfo.ACTION_SET_SELECTION),
+                actions,
+            )
+
+            actions.clear()
+            assertTrue(VScreenTyping.tryA11yKey(2, "enter"))
+            assertEquals(
+                listOf(AccessibilityNodeInfo.ACTION_FOCUS, AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id),
+                actions,
+            )
+        } finally {
+            @Suppress("DEPRECATION")
+            unfocusedEdit.recycle()
+        }
+
+        // Case 2: ensureEditableNode tappedAt click recovery clicks clickable node at tappedAt, then finds focused editable.
+        VScreenTyping.focusedNodeProviderForTest = null
+        val rootBefore = AccessibilityNodeInfo.obtain().apply {
+            packageName = "com.microsoft.bing"
+            isVisibleToUser = true
+            setBoundsInScreen(Rect(0, 0, 1080, 2400))
+        }
+        val clickableBar = AccessibilityNodeInfo.obtain().apply {
+            packageName = "com.microsoft.bing"
+            isClickable = true
+            isVisibleToUser = true
+            setBoundsInScreen(Rect(40, 20, 900, 120))
+        }
+        val focusedAfterClick = AccessibilityNodeInfo.obtain().apply {
+            packageName = "com.microsoft.bing"
+            isEditable = true
+            isClickable = true
+            isVisibleToUser = true
+            isFocused = true
+            text = "rewards"
+            setBoundsInScreen(Rect(40, 20, 900, 120))
+        }
+        try {
+            var clicked = false
+            VScreenAccessibilityService.performActionOverrideForTest = { _, actionId, _ ->
+                actions += actionId
+                if (actionId == AccessibilityNodeInfo.ACTION_CLICK) clicked = true
+                true
+            }
+            val barNode = A11yTree.Node(clickableBar, 1, emptyList())
+            val rootNodeBefore = A11yTree.Node(rootBefore, 0, listOf(barNode)).also { barNode.parent = it }
+            val focusedNode = A11yTree.Node(focusedAfterClick, 0, emptyList())
+
+            VScreenTyping.nodeRootsProviderForTest = { listOf(rootBefore) }
+            VScreenTyping.snapshotProviderForTest = {
+                if (!clicked) A11yTree.Snapshot(listOf(rootNodeBefore))
+                else A11yTree.Snapshot(listOf(focusedNode))
+            }
+
+            actions.clear()
+            assertTrue(VScreenTyping.tryA11yKey(2, "enter", tappedAt = 479 to 66))
+            assertTrue("Expected ACTION_CLICK recovery at tappedAt", AccessibilityNodeInfo.ACTION_CLICK in actions)
+            assertTrue("Expected ACTION_IME_ENTER after click recovery", AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id in actions)
+        } finally {
+            @Suppress("DEPRECATION")
+            listOf(rootBefore, clickableBar, focusedAfterClick).forEach { it.recycle() }
+        }
+
+        // Case 3: ensureEditableNode single-visible-editable fallback focuses sole editable; refuses when 2 exist.
+        val soleEdit = AccessibilityNodeInfo.obtain().apply {
+            packageName = "com.microsoft.bing"
+            isEditable = true
+            isVisibleToUser = true
+            isFocused = false
+            setBoundsInScreen(Rect(40, 20, 900, 120))
+        }
+        val secondEdit = AccessibilityNodeInfo.obtain().apply {
+            packageName = "com.microsoft.bing"
+            isEditable = true
+            isVisibleToUser = true
+            isFocused = false
+            setBoundsInScreen(Rect(40, 200, 900, 300))
+        }
+        try {
+            VScreenAccessibilityService.performActionOverrideForTest = { _, actionId, _ ->
+                actions += actionId
+                true
+            }
+            VScreenTyping.snapshotProviderForTest = { A11yTree.Snapshot(listOf(A11yTree.Node(soleEdit, 0, emptyList()))) }
+            actions.clear()
+            assertEquals(soleEdit, VScreenTyping.ensureEditableNode(2, tappedAt = null))
+            assertEquals(listOf(AccessibilityNodeInfo.ACTION_FOCUS), actions)
+
+            // Ambiguous 2 visible unfocused editables -> returns null without focusing.
+            VScreenTyping.snapshotProviderForTest = {
+                A11yTree.Snapshot(listOf(A11yTree.Node(soleEdit, 0, emptyList()), A11yTree.Node(secondEdit, 0, emptyList())))
+            }
+            actions.clear()
+            assertNull(VScreenTyping.ensureEditableNode(2, tappedAt = null))
+            assertTrue(actions.isEmpty())
+        } finally {
+            @Suppress("DEPRECATION")
+            soleEdit.recycle()
+            @Suppress("DEPRECATION")
+            secondEdit.recycle()
+        }
+    }
+
+    // ── 10. maybeAbortStalledKey & abortStalledKeyInput fence-abort ──
+
+    @Test
+    fun maybeAbortStalledKeyFiresOnServiceFaultAndTimeoutAndBumpsControlEpoch() {
+        val abortedDisplays = mutableListOf<Int>()
+        VScreenRemoteDisplay.stalledKeyAbortHookForTest = { abortedDisplays += it }
+
+        VScreenRemoteDisplay.maybeAbortStalledKey(18, ServiceFault("timed out", "timed out"))
+        VScreenRemoteDisplay.maybeAbortStalledKey(19, TimeoutException("deadline"))
+        VScreenRemoteDisplay.maybeAbortStalledKey(20, IllegalStateException("non-timeout"))
+        assertEquals(listOf(18, 19), abortedDisplays)
+
+        // Live abortStalledKeyInput bumps Control.epoch and never latches stuckSince.
+        VScreenRemoteDisplay.stalledKeyAbortHookForTest = null
+        val epochBefore = Control.epoch
+        VScreenRemoteDisplay.abortStalledKeyInput(18)
+        assertTrue("abortStalledKeyInput must advance Control.epoch", Control.epoch > epochBefore)
+        assertFalse("abortStalledKeyInput must not latch stuckSince", VScreenRemoteDisplay.isStuckForTest())
     }
 }

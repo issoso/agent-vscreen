@@ -726,6 +726,33 @@ internal object VScreenRemoteDisplay {
         return ShizukuManager.ProcessResult(code, synchronized(out) { out.toString() }.trimEnd('\n'), synchronized(err) { err.toString() }.trimEnd('\n'))
     }
 
+    @Volatile internal var stalledKeyAbortHookForTest: ((Int) -> Unit)? = null
+
+    /**
+     * 2.1.1: when a multi-event key/text injection (`INJECT_TEXT` or long-press `INJECT_KEY`) times out,
+     * bump [Control] and push `FENCE` asynchronously so [VScreenDisplayService] aborts the remaining loop
+     * instead of holding `fence.lock(displayId)` for 100s+ and blocking subsequent taps.
+     */
+    internal fun abortStalledKeyInput(displayId: Int) {
+        stalledKeyAbortHookForTest?.let { it(displayId); return }
+        val newEpoch = Control.bump()
+        val s = BackgroundOperation.state.value
+        val allowed = !s.userStopped && s.takeoverSessionId == null
+        Thread({
+            runCatching {
+                call(
+                    VScreenDisplayService.FENCE,
+                    { it.writeInt(displayId); it.writeLong(newEpoch); it.writeInt(if (allowed) 1 else 0) },
+                    controlMs = 6_000L,
+                ) { it.readInt() }
+            }
+        }, "vscreen-fence-abort").apply { isDaemon = true; start() }
+    }
+
+    internal fun maybeAbortStalledKey(displayId: Int, err: Throwable) {
+        if (err is ServiceFault || err is TimeoutException) abortStalledKeyInput(displayId)
+    }
+
     /** Key event with the display id set (reaches a display with its own focus). */
     fun injectKey(displayId: Int, keyCode: Int, longPress: Boolean = false, epoch: Long = Control.wireEpoch()): Result<Boolean> =
         call(
@@ -733,7 +760,7 @@ internal object VScreenRemoteDisplay {
             { it.writeInt(displayId); it.writeInt(keyCode); it.writeInt(if (longPress) 1 else 0); it.writeLong(epoch) },
             extraMs = if (longPress) 8_000L else INJECT_KEY_EXTRA_MS,
             keyLane = true,
-        ) { it.readInt() != 0 }
+        ) { it.readInt() != 0 }.onFailure { if (longPress) maybeAbortStalledKey(displayId, it) }
 
     /** 1.4.0-beta13: a key with modifier keys held (see VScreenDisplayService.injectCombo). */
     fun injectCombo(displayId: Int, keyCode: Int, mods: List<Int>, epoch: Long = Control.wireEpoch()): Result<Boolean> =
@@ -751,7 +778,7 @@ internal object VScreenRemoteDisplay {
             { it.writeInt(displayId); it.writeString(text); it.writeLong(epoch) },
             extraMs = injectTextExtraMs(text.length),
             keyLane = true,
-        ) { it.readInt() != 0 }
+        ) { it.readInt() != 0 }.onFailure { maybeAbortStalledKey(displayId, it) }
 
     /** Finger drag (or tap when start == end) on [displayId]; see VScreenDisplayService.injectDrag. */
     fun injectDrag(displayId: Int, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int, holdMs: Int, epoch: Long = Control.wireEpoch()): Result<Boolean> =
