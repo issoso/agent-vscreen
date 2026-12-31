@@ -409,7 +409,7 @@ object BackgroundOperation {
             VScreenAwake.kick("watching")
             mainHandler.removeCallbacks(idlePark)
             display?.takeIf { it.parked }?.let { d -> runCatching { unpark(d) } }
-        } else if (now == 0 && _state.value.idle && display != null) {
+        } else if (now == 0 && _state.value.idle && hasLiveDisplay()) {
             mainHandler.post { scheduleIdleRelease(); scheduleIdlePark() }
             if (!isAccessibilityNeeded()) appContext?.let { com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(it, "hold_released") }
         }
@@ -421,7 +421,7 @@ object BackgroundOperation {
     fun backgroundDone(sid: String) {
         if (synchronized(lock) { sid in turns }) return
         synchronized(lock) { tasks.remove(sid) }
-        if (_state.value.ownerSessionId == sid && display != null) {
+        if (_state.value.ownerSessionId == sid && hasLiveDisplay()) {
             _state.update { it.copy(operating = false, idle = true) }
             mainHandler.post { scheduleIdleRelease(); if (holds == 0) scheduleIdlePark() }
             if (holds == 0 && !isAccessibilityNeeded()) appContext?.let { com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(it, "background_done") }
@@ -686,13 +686,58 @@ object BackgroundOperation {
 
     /** True while a live background screen session (or an in-progress orientation rebuild) needs accessibility on. */
     @Volatile private var rebuilding = false
+    @Volatile internal var liveDisplayOverrideForTest: Boolean? = null
+
+    private fun hasLiveDisplay(): Boolean =
+        liveDisplayOverrideForTest ?: (display?.takeIf { !it.released } != null)
+
+    internal fun isAccessibilityNeeded(
+        rebuilding: Boolean,
+        hasLiveDisplay: Boolean,
+        idle: Boolean,
+        takeoverSessionId: String?,
+        holds: Int,
+        activeTurnsCount: Int,
+    ): Boolean {
+        if (rebuilding) return true
+        if (!hasLiveDisplay) return false
+        return !idle || takeoverSessionId != null || holds > 0 || activeTurnsCount > 0
+    }
 
     fun isAccessibilityNeeded(): Boolean {
-        if (rebuilding) return true
         val s = _state.value
-        val hasLiveDisplay = display?.takeIf { !it.released } != null
-        if (!hasLiveDisplay) return false
-        return !s.idle || s.takeoverSessionId != null || holds > 0 || _activeTurns.value.isNotEmpty()
+        return isAccessibilityNeeded(
+            rebuilding = rebuilding,
+            hasLiveDisplay = hasLiveDisplay(),
+            idle = s.idle,
+            takeoverSessionId = s.takeoverSessionId,
+            holds = holds,
+            activeTurnsCount = _activeTurns.value.size,
+        )
+    }
+
+    /**
+     * A passive read-only command (`look`, `zoom`, `frames`, `spots`, bare `act`) ran outside any active turn.
+     * Restore idle state, re-arm idle release/park timers, and turn off on-demand accessibility when nothing else holds the screen.
+     */
+    fun finishPassiveRead(sessionId: String) {
+        val restoredIdle = synchronized(lock) {
+            val s = _state.value
+            if (sessionId in turns || _activeTurns.value.isNotEmpty()) return@synchronized false
+            tasks.remove(sessionId)
+            if (!hasLiveDisplay() || s.ownerSessionId != sessionId) return@synchronized false
+            if (s.takeoverSessionId != null) return@synchronized false
+            if (!s.idle) {
+                _state.update { it.copy(operating = false, idle = true) }
+            }
+            true
+        }
+        if (restoredIdle) {
+            mainHandler.post { scheduleIdleRelease(); if (holds == 0) scheduleIdlePark() }
+        }
+        if (!isAccessibilityNeeded()) {
+            appContext?.let { com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(it, "passive_read_done") }
+        }
     }
 
     /** v0.5: work is pending on the background screen — the owner's chat turn is running, or a watch holds it. */
@@ -974,7 +1019,7 @@ object BackgroundOperation {
      */
     private fun idleAfterTakeover() {
         val owner = _state.value.ownerSessionId ?: return
-        if (display == null || synchronized(lock) { owner in turns }) return
+        if (!hasLiveDisplay() || synchronized(lock) { owner in turns }) return
         mainHandler.post { scheduleIdleRelease(); if (holds == 0) scheduleIdlePark() }
         if (holds == 0 && !isAccessibilityNeeded()) {
             appContext?.let { com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(it, "takeover_ended") }
@@ -1110,13 +1155,28 @@ object BackgroundOperation {
         return d
     }
 
+    /**
+     * Passive `status` adoption of a screen left behind by a previous process: never turns on-demand
+     * accessibility on and keeps an adopted screen idle with its idle-release timer armed.
+     */
+    fun tryAdoptForStatus(sessionId: String) {
+        if (sessionId.isEmpty()) return
+        acquireOwned(sessionId, create = false, landscape = null, scale = 1.0, leaveIdle = true)
+    }
+
     private fun acquireInner(sessionId: String?, create: Boolean, landscape: Boolean?, scale: Double): VScreenDisplay {
         val sid = sessionId?.takeIf { it.isNotEmpty() }
             ?: throw ActionError("NO_SESSION", tr(S.vscreen_act_no_session_header_x_vscreen))
         return acquireOwned(sid, create, landscape, scale).also { com.kilon.agentvscreen.host.Needs.got(sid) }
     }
 
-    private fun acquireOwned(sid: String, create: Boolean, landscape: Boolean?, scale: Double): VScreenDisplay {
+    private fun acquireOwned(
+        sid: String,
+        create: Boolean,
+        landscape: Boolean?,
+        scale: Double,
+        leaveIdle: Boolean = false,
+    ): VScreenDisplay {
         if (com.kilon.agentvscreen.host.ThermalGuard.locked) com.kilon.agentvscreen.host.ThermalGuard.throwStopped()
         val s0 = _state.value
         if (!s0.enabled) throw ActionError("DISABLED", tr(S.background_operation_the_user_turned_off_the))
@@ -1138,6 +1198,7 @@ object BackgroundOperation {
             if (!Control.isUser() && Control.planned() < Control.epoch && sid !in turns)
                 throw ActionError("CONTROL_CHANGED", Control.message("CONTROL_CHANGED"))
             if (cur != null && !cur.released) {
+                if (leaveIdle) return cur
                 if (s.ownerSessionId == sid) {
                     cancelIdleRelease()
                     if (s.idle) _state.update { it.copy(idle = false) }
@@ -1190,15 +1251,22 @@ object BackgroundOperation {
                     display = d
                     setupGeometry(d)
                     fenceNow(d.displayId)
-                    if (!tasks.containsKey(sid)) tasks[sid] = TaskInfo(sid)
                     val prevPid = runCatching { prefs.getInt(K_HOST_PID, 0) }.getOrDefault(0)
                     val why = tr(S.background_operation_the_agent_vscreen_process_restarted, if (prevPid > 0) "原进程 $prevPid，" else "", android.os.Process.myPid(), if (prevPid > 0) "old process $prevPid, " else "")
-                    tasks[sid]?.let { it.rereadRequired = true; it.rereadReason = why }
+                    if (leaveIdle) {
+                        oweReread(sid, why)
+                    } else {
+                        if (!tasks.containsKey(sid)) tasks[sid] = TaskInfo(sid)
+                        tasks[sid]?.let { it.rereadRequired = true; it.rereadReason = why }
+                    }
                     hostRestartNote = why
                     rememberHostPid()
                     _state.update {
-                        it.copy(displayId = d.displayId, generation = d.generation, ownerSessionId = sid, idle = false,
+                        it.copy(displayId = d.displayId, generation = d.generation, ownerSessionId = sid, idle = leaveIdle,
                             note = tr(S.background_operation_picked_up_the_screen_left, why))
+                    }
+                    if (leaveIdle) {
+                        mainHandler.post { scheduleIdleRelease(); if (holds == 0) scheduleIdlePark() }
                     }
                     InputReach.invalidate(d.displayId)
                     VScreenAwake.reconcile(tr(S.background_operation_adopted_display))
@@ -1392,6 +1460,9 @@ object BackgroundOperation {
             acquire(sid, create = true, landscape = landscape, scale = scale)
         } finally {
             rebuilding = false
+            if (!isAccessibilityNeeded()) {
+                appContext?.let { com.kilon.agentvscreen.host.A11yOnDemand.disableIfIdleAsync(it, "rebuild_failed") }
+            }
         }
     }
 

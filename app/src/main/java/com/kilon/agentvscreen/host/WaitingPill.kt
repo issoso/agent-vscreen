@@ -35,6 +35,8 @@ object WaitingPill {
     private var job: Job? = null
     private var view: TextView? = null
     private var wm: WindowManager? = null
+    private var appCtx: Context? = null
+    private var hostedByA11y = false
     @Volatile var shownCount = 0; private set
 
     /** What waits on the user now: strong confirmations plus live questions and lessons. */
@@ -42,6 +44,7 @@ object WaitingPill {
 
     fun attach(ctx: Context) {
         val c = ctx.applicationContext
+        appCtx = c
         job?.cancel()
         job = scope.launch {
             launch { combine(StrongConfirm.pending, UserAsk.open) { _, _ -> Unit }.collect { update(c) } }
@@ -51,6 +54,19 @@ object WaitingPill {
     }
 
     fun detach() { job?.cancel(); job = null; hide() }
+
+    /** The accessibility service came or went: move the pill to the better host. Main thread. */
+    fun rehost() {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            val c = appCtx ?: return@post
+            val want = VScreenAccessibilityService.getInstance() != null
+            if (view != null && want != hostedByA11y) {
+                AppLogger.info("WaitingPill", "rehost (a11y=$want)")
+                hide()
+                update(c)
+            }
+        }
+    }
 
     private fun update(c: Context) {
         val n = waitingNow()
@@ -89,7 +105,7 @@ object WaitingPill {
             title = "AgentVScreenWaiting"
         }
         runCatching { w.addView(tv, lp) }
-            .onSuccess { view = tv; wm = w; shownCount = n; AppLogger.info("WaitingPill", "shown ($n waiting)") }
+            .onSuccess { view = tv; wm = w; hostedByA11y = svc != null; shownCount = n; AppLogger.info("WaitingPill", "shown ($n waiting)") }
             .onFailure { AppLogger.warning("WaitingPill", "addView: ${it.message}") }
     }
 
@@ -112,6 +128,6 @@ object WaitingPill {
     private fun hide() {
         val v: View = view ?: return
         quiet("WaitingPill.hide") { wm?.removeView(v) }
-        view = null; wm = null; shownCount = 0
+        view = null; wm = null; hostedByA11y = false; shownCount = 0
     }
 }

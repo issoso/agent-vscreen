@@ -344,7 +344,7 @@ object Readiness {
     /** The full answer, with the facts that need the screen and the system (status, fix). */
     fun full(ctx: Context, d: com.kilon.agentvscreen.core.VScreenDisplay?): List<Item> {
         val a11y = VScreenAccessibilityService.getInstance() != null
-        val a11yManagedIdle = A11yOnDemand.isEnabled(ctx) && !BackgroundOperation.isAccessibilityNeeded()
+        val a11yManagedIdle = A11yOnDemand.isManagedIdle(ctx)
         return evaluate(inputs(ctx).copy(
             a11yOn = a11y,
             a11ySeesScreen = if (a11y && d != null) BackgroundOperation.nodeRoots(d.displayId).isNotEmpty() || runCatching { com.kilon.agentvscreen.core.VScreenShell.topActivity(d.displayId) }.getOrNull() == null else null,

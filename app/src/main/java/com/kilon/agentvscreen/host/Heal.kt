@@ -13,6 +13,10 @@ import com.kilon.agentvscreen.tr
  * asked). The doing is here.
  */
 object Heal {
+    /** Test seams for deterministic unit tests (null = production timings). */
+    @Volatile internal var connectWaitMsForTest: Long? = null
+    @Volatile internal var restartSleepMsForTest: Long? = null
+
     private fun readEnabledServices(): ShizukuManager.ProcessResult =
         VScreenShell.run(AccessibilityServicesList.getServicesCommand())
 
@@ -35,28 +39,41 @@ object Heal {
             val srcName = Privileged.name()
             return false to tr(S.heal_fix_first_fix_no_privilege, srcName)
         }
+        if (!restart && A11yOnDemand.isManagedIdle(ctx)) {
+            return true to tr(S.setup_accessibility_on_demand_detail)
+        }
         val pkg = ctx.packageName
         val cls = VScreenAccessibilityService::class.java.name
-        val read = readEnabledServices()
-        if (read.exitCode != 0) return false to tr(S.heal_accessibility_writing_system_settings_fa, read.combined.take(80))
-        val raw = read.stdout
-        val baseRaw = if (restart) {
-            val off = AccessibilityServicesList.withDisabled(raw, pkg, cls)
-            val offVal = off.settingValue
-            if (offVal == null) VScreenShell.run(arrayOf("settings", "delete", "secure", "enabled_accessibility_services"))
-            else VScreenShell.run(arrayOf("settings", "put", "secure", "enabled_accessibility_services", offVal))
-            Thread.sleep(500)
-            offVal
-        } else {
-            raw
+        val writeErr: String? = synchronized(A11yOnDemand.settingsLock) {
+            if (!restart && A11yOnDemand.isManagedIdle(ctx)) return true to tr(S.setup_accessibility_on_demand_detail)
+            val read = readEnabledServices()
+            if (read.exitCode != 0) return@synchronized read.combined.take(80)
+            val raw = read.stdout
+            val baseRaw = if (restart) {
+                val off = AccessibilityServicesList.withDisabled(raw, pkg, cls)
+                    ?: return@synchronized "unparseable accessibility settings"
+                val offVal = off.settingValue
+                val offRes = if (offVal == null) VScreenShell.run(arrayOf("settings", "delete", "secure", "enabled_accessibility_services"))
+                else VScreenShell.run(arrayOf("settings", "put", "secure", "enabled_accessibility_services", offVal))
+                if (offRes.exitCode != 0) return@synchronized offRes.combined.take(80)
+                val sleepMs = restartSleepMsForTest ?: 500L
+                if (sleepMs > 0L) Thread.sleep(sleepMs)
+                offVal
+            } else {
+                raw
+            }
+            // Writing the list (canonicalized, deduplicated across short/full forms) also re-binds a crashed service.
+            val on = AccessibilityServicesList.withEnabled(baseRaw, pkg, cls)
+                ?: return@synchronized "unparseable accessibility settings"
+            val cmds = on.commands()
+            val w = VScreenShell.run(cmds[0])
+            if (w.exitCode != 0) return@synchronized w.combined.take(80)
+            val flag = VScreenShell.run(cmds[1])
+            if (flag.exitCode != 0) return@synchronized flag.combined.take(80)
+            null
         }
-        // Writing the list (canonicalized, deduplicated across short/full forms) also re-binds a crashed service.
-        val on = AccessibilityServicesList.withEnabled(baseRaw, pkg, cls)
-        val cmds = on.commands()
-        val w = VScreenShell.run(cmds[0])
-        VScreenShell.run(cmds[1])
-        if (w.exitCode != 0) return false to tr(S.heal_accessibility_writing_system_settings_fa, w.combined.take(80))
-        return if (connected(4_000)) true to tr(S.heal_accessibility_turned_on_other_accessibil)
+        if (writeErr != null) return false to tr(S.heal_accessibility_writing_system_settings_fa, writeErr)
+        return if (connected(connectWaitMsForTest ?: 4_000L)) true to tr(S.heal_accessibility_turned_on_other_accessibil)
         else false to tr(S.heal_accessibility_the_setting_was_written)
     }
 

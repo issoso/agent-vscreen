@@ -101,8 +101,24 @@ class VScreenAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onServiceConnected() { instance = this; connection.value = true; AppLogger.info("A11y", "connected"); com.kilon.agentvscreen.ui.Overlay.rehost() }
-    override fun onUnbind(intent: android.content.Intent?): Boolean { instance = null; connection.value = false; A11yHeal.onLost(applicationContext); com.kilon.agentvscreen.ui.Overlay.rehost(); return super.onUnbind(intent) }
+    override fun onServiceConnected() {
+        instance = this
+        connection.value = true
+        AppLogger.info("A11y", "connected")
+        com.kilon.agentvscreen.ui.Overlay.rehost()
+        WaitingPill.rehost()
+        if (A11yOnDemand.isEnabled(applicationContext) && !com.kilon.agentvscreen.core.BackgroundOperation.isAccessibilityNeeded()) {
+            A11yOnDemand.cleanupStaleOnStartAsync(applicationContext, "a11y_connected_idle")
+        }
+    }
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
+        instance = null
+        connection.value = false
+        A11yHeal.onLost(applicationContext)
+        com.kilon.agentvscreen.ui.Overlay.rehost()
+        WaitingPill.rehost()
+        return super.onUnbind(intent)
+    }
     override fun onDestroy() { instance = null; connection.value = false; super.onDestroy() }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return

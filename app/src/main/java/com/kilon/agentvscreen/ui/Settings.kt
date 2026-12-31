@@ -201,8 +201,10 @@ fun SettingsTab(bottom: Dp) {
                 title = tr(S.settings_idle_power_saving),
                 startAction = { SettingsIconBadge(Icons.Outlined.BatterySaver) },
             )
-            val canAutoA11y = pv.state == com.kilon.agentvscreen.host.ShizukuManager.State.READY ||
-                com.kilon.agentvscreen.host.Privileged.isRootSleeping()
+            val canAutoA11y = com.kilon.agentvscreen.host.A11yOnDemand.canToggleOn(
+                privilegeReady = pv.state == com.kilon.agentvscreen.host.ShizukuManager.State.READY,
+                rootSleeping = com.kilon.agentvscreen.host.Privileged.isRootSleeping(),
+            )
             SwitchPreference(
                 checked = a11yOnDemand,
                 onCheckedChange = { on ->
@@ -214,7 +216,7 @@ fun SettingsTab(bottom: Dp) {
                     }
                 },
                 title = tr(S.settings_a11y_on_demand_title),
-                summary = if (!canAutoA11y && !a11yOnDemand) {
+                summary = if (!canAutoA11y) {
                     tr(S.settings_a11y_on_demand_needs_privilege, com.kilon.agentvscreen.host.Privileged.name())
                 } else {
                     tr(S.settings_a11y_on_demand_summary)

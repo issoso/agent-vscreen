@@ -60,9 +60,9 @@ private fun fixWhat(code: String): String? = when (code) {
 // ── status / state ────────────────────────────────────────────────────
 
 internal fun VScreenOffloadHandler.status(sid: String?, args: OffloadArgs): NativeOffloadResult {
-    // After an app restart the screen may still live in the Shizuku service: adopt it now.
+    // After an app restart the screen may still live in the Shizuku service: adopt it now (passively, staying idle).
     if (sid != null && BackgroundOperation.state.value.let { it.enabled && it.displayId == null && !it.needsExplicitReconnect }) {
-        com.kilon.agentvscreen.host.quiet("VScreenScreenCommands:55") { BackgroundOperation.acquire(sid, create = false) }
+        com.kilon.agentvscreen.host.quiet("VScreenScreenCommands:55") { BackgroundOperation.tryAdoptForStatus(sid) }
     }
     val t0 = SystemClock.elapsedRealtime()
     // 2.0.0-beta2: do not block `status` for 1.5 s waiting for accessibility to bind; Readiness.no_accessibility
@@ -309,7 +309,7 @@ internal fun VScreenOffloadHandler.fixOne(sid: String?, code: String, args: Offl
         }
         "no_accessibility" -> {
             if (a11yLive()) return true to tr(S.vscreen_screen_commands_the_accessibility_service_is_connected)
-            if (com.kilon.agentvscreen.host.A11yOnDemand.isEnabled(context) && !BackgroundOperation.isAccessibilityNeeded()) {
+            if (com.kilon.agentvscreen.host.A11yOnDemand.isManagedIdle(context)) {
                 return true to tr(S.vscreen_screen_commands_a11y_on_demand_standby)
             }
             com.kilon.agentvscreen.host.Heal.accessibility(context)
@@ -403,7 +403,7 @@ internal fun VScreenOffloadHandler.capabilities(d: VScreenDisplay?): JSONObject 
         "accessibility",
         when {
             a11yLive() -> tr(S.vscreen_screen_commands_connected_widget_tree_available)
-            com.kilon.agentvscreen.host.A11yOnDemand.isEnabled(context) && !BackgroundOperation.isAccessibilityNeeded() ->
+            com.kilon.agentvscreen.host.A11yOnDemand.isManagedIdle(context) ->
                 tr(S.vscreen_screen_commands_a11y_on_demand_standby)
             else -> tr(S.vscreen_screen_commands_not_connected_ocr_vision_only)
         },

@@ -48,6 +48,7 @@ object DiagTriage {
         val lastBindError: String? = null,
         val displayConnected: Boolean = false,
         val a11yConnected: Boolean = true,
+        val a11yManagedIdle: Boolean = false,
         val frozenUnresolved: Boolean = false,
         val screenOnFreezes: Int = 0,
         val thermalLocked: Boolean = false,
@@ -145,7 +146,7 @@ object DiagTriage {
             )
         }
 
-        if (!facts.a11yConnected && (topic == null || topic == FeedbackTopic.ACTION || topic == FeedbackTopic.OTHER)) {
+        if (!facts.a11yConnected && !facts.a11yManagedIdle && (topic == null || topic == FeedbackTopic.ACTION || topic == FeedbackTopic.OTHER)) {
             out += Finding(
                 code = "ACCESSIBILITY_OFF",
                 severity = Severity.WARN,
@@ -218,6 +219,7 @@ object DiagTriage {
             lastBindError = VScreenRemoteDisplay.lastBindError,
             displayConnected = VScreenRemoteDisplay.isConnected(),
             a11yConnected = VScreenAccessibilityService.connected.value,
+            a11yManagedIdle = A11yOnDemand.isManagedIdle(ctx),
             frozenUnresolved = Liveness.frozenUnresolved(),
             screenOnFreezes = Liveness.screenOnFreezes,
             thermalLocked = ThermalGuard.locked,

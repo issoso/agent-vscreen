@@ -1230,7 +1230,12 @@ class ApiServer(private val ctx: Context) {
             } else null
             return res0.copy(output = withNotices(res0.output, listOfNotNull(notice, permNote), hint))
         }
-        finally { Turns.endCommand(joinedTurn) }
+        finally {
+            Turns.endCommand(joinedTurn)
+            if (passive && joinedTurn == null) {
+                com.kilon.agentvscreen.core.BackgroundOperation.finishPassiveRead(session)
+            }
+        }
     }
 
     /**

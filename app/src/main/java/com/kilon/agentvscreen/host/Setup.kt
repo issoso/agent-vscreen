@@ -25,7 +25,7 @@ object Setup {
         val pv = Privileged.snapshot.value
         val sh = ShizukuManager.snapshot.value
         val pw = VScreenPower.heal(ctx, "setup check")
-        val a11yOnDemandReady = A11yOnDemand.isEnabled(ctx) && (Privileged.isReady() || Privileged.isRootSleeping())
+        val a11yManagedIdle = A11yOnDemand.isManagedIdle(ctx)
         return listOf(
             // 1.4.2-beta3: one item for the way in, Shizuku or root, whichever the user chose.
             if (pv.via == Privileged.Via.ROOT) Item(
@@ -48,8 +48,8 @@ object Setup {
             Item(
                 "accessibility",
                 tr(S.setup_accessibility_read_only),
-                VScreenAccessibilityService.getInstance() != null || a11yOnDemandReady,
-                if (a11yOnDemandReady) tr(S.setup_accessibility_on_demand_detail) else tr(S.setup_more_accurate_element_lists_and),
+                VScreenAccessibilityService.getInstance() != null || a11yManagedIdle,
+                if (a11yManagedIdle) tr(S.setup_accessibility_on_demand_detail) else tr(S.setup_more_accurate_element_lists_and),
             ),
             Item("notifications", tr(S.setup_notifications), NotificationManagerCompat.from(ctx).areNotificationsEnabled(), tr(S.setup_watch_alerts_hand_back_reminders)),
             Item("battery", tr(S.setup_battery_optimization_and_background_runn), pw.ok, when {
